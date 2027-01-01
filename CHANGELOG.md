@@ -1,5 +1,13 @@
 # Changes
 
+## 1.1.0
+
+- Experimental support for guitar controllers that Windows shows as an Xbox controller: choose Guitar under Settings. Strumming can be turned off, and tilting the guitar starts the overdrive. It has not been tried with a real guitar yet.
+- Clearer names for the controller and keyboard rows in Settings
+- New playing movements for the band
+- With several Xbox controllers connected, all of them work during a song, not only the first
+- Fixed: pressing R2 during a song made the game start a hidden fight between you and the bass player, so their hair and clothes jumped
+
 ## 1.0.1
 
 - Fixed: the song ignored the Windows volume mixer and always played at full volume. It now follows the game's slider, and the mod no longer moves that slider
