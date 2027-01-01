@@ -22,8 +22,9 @@ else to download.
 
 To update, close the game and extract the new zip over the old files. Your scores and settings stay.
 
-If Windows asks whether to replace vi-emotes-pose.asi or vi-emotes-pose.ini, choose to skip them: you have VI Emotes, and
-your own copy is the right one. Without VI Emotes nothing is asked. You do not need VI Emotes for this mod.
+You do not need VI Emotes for this mod. If you have it, it has to be 2.0 or newer, or the band cannot move: update it first if
+yours is older. Then, if Windows asks whether to replace vi-emotes-pose.asi or vi-emotes-pose.ini, choose to skip them.
+Updating Open Mic without VI Emotes, it does not matter what you choose.
 
 
 PLAY

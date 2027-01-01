@@ -435,6 +435,9 @@ end
 -- ---------------------------------------------------------------------------
 
 local pose = { ready = false, version = "?", trouble = {} :: { string } }
+-- One of our movements, asked for before every show on behalf of nobody: the plugin reads the file first and then finds nobody to move.
+-- VI Emotes before 2.0 (plugin 1.0.59) cannot read our files, and the band would only stand there.
+real.TRIAL = { clip = "fest-lucia-guitar-ready", ped = string.rep("0", 32) }
 -- What someone does: "player", "partner", "drums", "keys", "clap" (a movement of ours) or "cheer" (the game's own).
 -- `extra`: spawned by this script, so deleted afterwards. `body`: the first part of their movements' names.
 type Actor = { h: string, role: string, extra: boolean, body: string, flags: { [number]: boolean }, since: number, checked: boolean, playing: boolean?, sole: number?, feet_at: number?, tries: number?, due: number?, next: string? }
@@ -474,6 +477,8 @@ vise.events.on("vi_emotes:pose_status", function(msg: any)
     if msg.cmd == "ready" then
         pose.ready = true
         pose.version = tostring(msg.version)
+    elseif msg.ped == real.TRIAL.ped then
+        real.unread = msg.cmd == "prepared" and msg.ok == "0" and (msg.reason or "") == "" -- with a reason the file was fine
     elseif (msg.cmd == "lost" or (msg.cmd == "prepared" and msg.ok == "0")) and #pose.trouble < 6 then
         table.insert(pose.trouble, msg.cmd .. " " .. tostring(msg.clip or "") .. " " .. tostring(msg.reason or ""))
     end
@@ -1522,10 +1527,19 @@ end)
 -- Puts up the stage and everyone on it. False (with the reason shown) when it cannot be done here.
 local function set_stage(): boolean
     pose.ready, pose.trouble = false, {}
+    real.unread = false
     pose_cmd({ cmd = "hello" })
+    pose_cmd({ cmd = "play", clip = real.TRIAL.clip, ped = real.TRIAL.ped, sync = "1" })
     vise.wait(200)
     if not pose.ready then
         show("vi-emotes-pose.asi, which moves the band, did not answer. Install Open Mic again.")
+        return false
+    end
+    if real.unread then
+        local a, b, c = string.match(pose.version, "^(%d+)%.(%d+)%.(%d+)")
+        local old = a ~= nil and tonumber(a) * 1000000 + tonumber(b) * 1000 + tonumber(c) < 1000059
+        say("vi-emotes-pose " .. pose.version .. " cannot read the band's movements; it takes 1.0.59 or newer, tested with 1.0.64")
+        show(if old then "Your VI Emotes is too old for the band. Update it to 2.0.1 or newer." else "VI Emotes can't read the band's movements. Install the newest Open Mic.")
         return false
     end
     local okm, busy = pcall(vise.gameui.mission_flag)

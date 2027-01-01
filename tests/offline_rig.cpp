@@ -175,6 +175,7 @@ static int g_badly_placed = 0;
 static std::vector<V3> g_stops; // everywhere you were put
 static std::map<int, uint64_t> g_slots;  // VI Emotes' slots -> who is in it. 0 is the player's: a play without "sync" takes it from whoever has it
 static size_t g_most_posed = 0;
+static const char* g_pose_version = "rig"; // modes oldpose and newpose: a plugin that cannot read our movements
 static std::array<double, 4> g_hiccup{-1, 0, 0, 0}; // a short standstill: how far the song went, pictures, without and with our display
 static std::atomic<int> g_ghosts{0};     // things drawn while the game stood still
 static std::atomic<bool> g_still{false};
@@ -568,6 +569,12 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
 static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
 {
     const std::string s(p.data, p.len);
+    if (const std::string nobody(32, '0'); s.find("\"ped\":\"" + nobody) != std::string::npos) { // the trial before a show, answered as the real one does
+        const std::string why = std::string(g_pose_version) == "rig" ? R"("reason":"no_skel",)" : "";
+        const std::string answer = R"({"cmd":"prepared","ok":"0",)" + why + R"("ped":")" + nobody + R"(","clip":"fest-lucia-guitar-ready"})";
+        g_core->emit_event("vi_emotes:pose_status", answer.c_str());
+        return;
+    }
     {
         std::lock_guard lock(g_m);
         g_pose.push_back(s);
@@ -592,7 +599,7 @@ static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
             std::erase_if(g_slots, [&](const auto& e) { return !ped || e.second == ped; });
     }
     if (s.find("\"hello\"") != std::string::npos)
-        g_core->emit_event("vi_emotes:pose_status", R"({"cmd":"ready","version":"rig","music":"1"})");
+        g_core->emit_event("vi_emotes:pose_status", (R"({"cmd":"ready","version":")" + std::string(g_pose_version) + R"(","music":"1"})").c_str());
 }
 static vise_status_t VISE_CALL pose_init(const vise_host_api_v1* host, vise_plugin_info_v1* info) noexcept
 {
@@ -745,9 +752,10 @@ int main(int argc, char** argv)
         return 2;
     timeBeginPeriod(1); // sleeps to the millisecond, or the rig itself would be the coarsest clock here
     const std::string asked = argv[1]; // two are other modes with a twist
-    const std::string mode = asked == "drink" || asked == "bare" ? "page" : asked == "break" || asked == "wanted" ? "stop" : asked == "solo" ? "alone" : asked == "guitar" || asked == "strum" ? "clean" : asked;
+    const std::string mode = asked == "drink" || asked == "bare" ? "page" : asked == "break" || asked == "wanted" || asked == "oldpose" || asked == "newpose" ? "stop" : asked == "solo" ? "alone" : asked == "guitar" || asked == "strum" ? "clean" : asked;
     g_drink = asked == "drink";
     g_stars = asked == "wanted" ? 1 : 0;
+    g_pose_version = asked == "oldpose" ? "1.0.15" : asked == "newpose" ? "1.2.0" : "rig";
     int stars_sent = 0, stars_later = -1, calm_at_end = -1;
     if (const wchar_t* rpf = _wgetenv(L"OPENMIC_AUDIO"); rpf && *rpf) // as the game has it: open all the time
         CreateFileW(rpf, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
@@ -1190,7 +1198,7 @@ int main(int argc, char** argv)
                 if (s.find("Saved. The picture") != std::string::npos || s.find("trouble with the movements") != std::string::npos ||
                     s.find("ERROR") != std::string::npos || s.find("FAIL") != std::string::npos ||
                     s.find("The tour is over") != std::string::npos || s.find("The tour cannot") != std::string::npos || s.find("Not enough") != std::string::npos || s.find("Stopped.") != std::string::npos ||
-                    s.find("so the song stopped") != std::string::npos || s.find("The police are after you") != std::string::npos || (asked == "bare" && s.find("the song page closed") != std::string::npos))
+                    s.find("so the song stopped") != std::string::npos || s.find("The police are after you") != std::string::npos || s.find("VI Emotes is too old") != std::string::npos || s.find("VI Emotes can't read") != std::string::npos || (asked == "bare" && s.find("the song page closed") != std::string::npos))
                     finished = t;
         } else if (t > finished + (asked == "stop" ? 17.0 : asked == "song" || asked == "clean" ? 14.5 : song ? 9.5 : 0.7)) {
             break;
@@ -1217,6 +1225,13 @@ int main(int argc, char** argv)
         const auto has = [&](const char* w) { return std::any_of(g_logs.begin(), g_logs.end(), [&](const std::string& l) { return l.find(w) != std::string::npos; }); };
         check(has("The police are after you. Lose them first."), "nobody starts a show while wanted");
         check(g_stars == 1 && g_forgiven == 0 && !has("police: "), "and the star you had stays");
+        check(!has("people: ") && g_cams.empty() && std::hypot(g_things[1].pos[0] - 100, g_things[1].pos[1] - 200) < 0.01, "no stage, and you stay where you are");
+        std::printf("%s\n", bad ? "FAILED" : "all passed");
+        return bad ? 1 : 0;
+    }
+    if (asked == "oldpose" || asked == "newpose") {
+        const auto has = [&](const char* w) { return std::any_of(g_logs.begin(), g_logs.end(), [&](const std::string& l) { return l.find(w) != std::string::npos; }); };
+        check(has("Your VI Emotes is too old for the band.") == (asked == "oldpose") && has("Install the newest Open Mic.") == (asked == "newpose"), "the right words for a plugin that cannot read our movements");
         check(!has("people: ") && g_cams.empty() && std::hypot(g_things[1].pos[0] - 100, g_things[1].pos[1] - 200) < 0.01, "no stage, and you stay where you are");
         std::printf("%s\n", bad ? "FAILED" : "all passed");
         return bad ? 1 : 0;

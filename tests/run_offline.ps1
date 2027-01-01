@@ -3,7 +3,7 @@
 param([string]$Bin = ($env:OPENMIC_BIN ?? "$PSScriptRoot\..\..\LMB\bin"), [string]$Vise = ($env:VISE_SOURCE ?? "$PSScriptRoot\..\..\Forge\vise-authorized"),
       [string]$Audio = ($env:OPENMIC_AUDIO ?? "$PSScriptRoot\..\..\..\Game\audio.rpf"), # the game's own file, only read
       [string]$Package, # an unpacked release: the mod is taken from there and from nowhere else (modes page and bare)
-      [string]$Script, [string[]]$Modes = @('song', 'clean', 'alone', 'solo', 'fetch', 'freeze', 'pause', 'stop', 'knocked', 'timing', 'radio', 'watch', 'tour', 'retour', 'page', 'drink', 'bare', 'break', 'wanted') + (0..7 | ForEach-Object { "stage$_" }) + "stage0fixed" + 'guitar' + 'strum' + 'guitarbreak')
+      [string]$Script, [string[]]$Modes = @('song', 'clean', 'alone', 'solo', 'fetch', 'freeze', 'pause', 'stop', 'knocked', 'timing', 'radio', 'watch', 'tour', 'retour', 'page', 'drink', 'bare', 'break', 'wanted', 'oldpose', 'newpose') + (0..7 | ForEach-Object { "stage$_" }) + "stage0fixed" + 'guitar' + 'strum' + 'guitarbreak')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $Bin, $Vise = (Resolve-Path $Bin).Path, (Resolve-Path $Vise).Path

@@ -1,5 +1,10 @@
 # Changes
 
+## 1.1.1
+
+- Fixed: with VI Emotes older than 2.0, the band stood still during a song. Open Mic now tells you to update VI Emotes instead of starting
+- The install steps say which version of VI Emotes you need
+
 ## 1.1.0
 
 - Experimental support for guitar controllers that Windows shows as an Xbox controller: choose Guitar under Settings. Strumming can be turned off, and tilting the guitar starts the overdrive. It has not been tried with a real guitar yet.

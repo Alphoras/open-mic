@@ -19,13 +19,13 @@ crowd in front.
 - GTA VI for PC, version 1.0.2.1
 - A build with [VISE](https://github.com/letilav0/VISE), the script platform this mod runs on
 
-VI Emotes is not needed. If you have it, your copy stays as it is.
+VI Emotes is not needed. If you have it, it has to be 2.0 or newer (2.0.1 is the one tested).
 
 ## Install
 
 Download the zip from the releases, close the game, and copy its `plugins` and `scripts` folders beside `vise_core.dll` (for
-Tequila's native version: into its `native` folder). If you are asked about replacing `vi-emotes-pose`, skip it: your own copy
-of VI Emotes is the right one. The README in the zip also says how to remove the mod.
+Tequila's native version: into its `native` folder). If you are asked about replacing `vi-emotes-pose`, skip it if
+you have VI Emotes 2.0.1 or newer. If yours is older, update VI Emotes first. The README in the zip also says how to remove the mod.
 
 ### From this folder
 
