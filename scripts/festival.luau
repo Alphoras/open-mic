@@ -379,6 +379,11 @@ local ACTION_NUMBERS = {
     0xCC1075A7, 0xC70843F0, 0x8601EC91, 0xDD1F39CD, 0xD14898A0, 0x2A6D2983, 0x197ACAA2, 0x4CC0E2FE,
     -- the sticks
     0x1F8EEF84, 0xFB56DD5B, 0x5418D8AB, 0x091178D0, 0xA6B769E9, 0x3D23549A, 0xA987235F, 0x27A5EBC0, 0xEB4130DF, 0xD2047988,
+    -- Read in the game on 2027-01-01: R2 still began a fight with the bass player (their hair and clothes jumped every 5 s).
+    -- The close-combat actions next to MELEE_ATTACK in the game's own table, then what L1, L2 and R1 still reached
+    0xD5D78128, 0x80C76958, 0xC64F875D, 0xB5EEEFB7, 0xEF3A81B7, 0x2277FAE9, 0xDC348A49, 0x931F4D4D, 0x8440EEED, 0xADEAF48C, 0x4D437B2C,
+    0x098C0832, 0x16B3B441, 0x293BF09C, 0x69E6224A, 0xC2159568, 0x37D1E1CC, 0xA09D7E9B,
+    0x970EED9E, 0x36423803, 0x2BECBDEC, 0x31219490, 0xB3F388BC, 0x0EA7F792, 0x84B63514, 0x7E29E406,
 }
 local function joaat(s: string): number
     local h = 0
