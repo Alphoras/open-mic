@@ -77,54 +77,172 @@ int wmain(int argc, wchar_t** argv)
             Sleep(20);
         ComPtr<IMMDeviceEnumerator> all;
         ComPtr<IMMDevice> dev;
-        ComPtr<IAudioClient> game, other;
+        ComPtr<IAudioClient> game, heard;
+        ComPtr<IAudioRenderClient> game_out;
+        ComPtr<IAudioCaptureClient> heard_in;
         ComPtr<ISimpleAudioVolume> game_v, our_v;
-        WAVEFORMATEX* fmt = nullptr;
+        ComPtr<IChannelAudioVolume> game_c, our_c;
+        WAVEFORMATEX fmt{WAVE_FORMAT_IEEE_FLOAT, 2, kRate, kRate * 8, 8, 32, 0};
+        constexpr DWORD any = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        const auto open = [&](auto& c) {
+            return SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(c.GetAddressOf())));
+        };
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&all))) ||
-            FAILED(all->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) ||
-            FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(game.GetAddressOf()))) ||
-            FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(other.GetAddressOf()))) ||
-            FAILED(game->GetMixFormat(&fmt)) ||
-            FAILED(game->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, fmt, nullptr)) ||
-            FAILED(other->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, fmt, &festival::kOurSession)) ||
-            FAILED(game->GetService(IID_PPV_ARGS(&game_v))) || FAILED(other->GetService(IID_PPV_ARGS(&our_v))) ||
-            FAILED(game->Start())) {
+            FAILED(all->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) || !open(game) || !open(heard) ||
+            FAILED(game->Initialize(AUDCLNT_SHAREMODE_SHARED, any, 4000000, 0, &fmt, nullptr)) ||
+            FAILED(heard->Initialize(AUDCLNT_SHAREMODE_SHARED, any | AUDCLNT_STREAMFLAGS_LOOPBACK, 4000000, 0, &fmt, nullptr)) ||
+            FAILED(game->GetService(IID_PPV_ARGS(&game_v))) || FAILED(game->GetService(IID_PPV_ARGS(&game_c))) ||
+            FAILED(game->GetService(IID_PPV_ARGS(&game_out))) || FAILED(heard->GetService(IID_PPV_ARGS(&heard_in)))) {
             std::printf("FAIL  no sound device to test with\n");
             return 1;
         }
+        { // our own stream's slider, as the mixer has it
+            ComPtr<IAudioSessionManager2> manager;
+            ComPtr<IAudioSessionEnumerator> list;
+            int n = 0;
+            if (SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(manager.GetAddressOf()))) &&
+                SUCCEEDED(manager->GetSessionEnumerator(&list)) && SUCCEEDED(list->GetCount(&n)))
+                for (int k = 0; k < n; ++k) {
+                    ComPtr<IAudioSessionControl> c;
+                    ComPtr<IAudioSessionControl2> c2;
+                    DWORD pid = 0;
+                    if (SUCCEEDED(list->GetSession(k, &c)) && SUCCEEDED(c.As(&c2)) && SUCCEEDED(c2->GetProcessId(&pid)) &&
+                        pid == GetCurrentProcessId() && festival::is_ours(c2.Get()))
+                        c.As(&our_v), c.As(&our_c);
+                }
+        }
+        check(our_v && our_c, "our own stream is found");
+        if (!our_v || !our_c)
+            return 1;
+        // The game plays a note too high and too quiet to notice; the loopback tells how much of it reaches the speakers.
+        constexpr double hz = 17000.0, loud = 0.002;
+        std::atomic<bool> enough = false;
+        std::atomic<float> level = 0.0f;
+        game->Start();
+        heard->Start();
+        std::thread player([&] {
+            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            UINT32 size = 0;
+            int64_t at = 0;
+            double c = 0, s = 0;
+            int got = 0;
+            game->GetBufferSize(&size);
+            while (!enough) {
+                UINT32 queued = 0;
+                BYTE* raw = nullptr;
+                game->GetCurrentPadding(&queued);
+                if (const UINT32 n = size - queued; n > 0 && SUCCEEDED(game_out->GetBuffer(n, &raw))) {
+                    for (UINT32 i = 0; i < n; ++i, ++at)
+                        reinterpret_cast<float*>(raw)[i * 2] = reinterpret_cast<float*>(raw)[i * 2 + 1] =
+                            static_cast<float>(loud * std::sin(6.283185307179586 * hz * static_cast<double>(at) / kRate));
+                    game_out->ReleaseBuffer(n, 0);
+                }
+                UINT32 n = 0;
+                DWORD flags = 0;
+                while (SUCCEEDED(heard_in->GetNextPacketSize(&n)) && n > 0 && SUCCEEDED(heard_in->GetBuffer(&raw, &n, &flags, nullptr, nullptr))) {
+                    for (UINT32 i = 0; i < n; ++i) {
+                        const double x = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0.0 : reinterpret_cast<float*>(raw)[i * 2];
+                        c += x * std::cos(6.283185307179586 * hz * got / kRate);
+                        s += x * std::sin(6.283185307179586 * hz * got / kRate);
+                        if (++got == kRate / 5) {
+                            level = static_cast<float>(2.0 * std::sqrt(c * c + s * s) / got / loud);
+                            c = s = 0, got = 0;
+                        }
+                    }
+                    heard_in->ReleaseBuffer(n);
+                }
+                Sleep(10);
+            }
+            CoUninitialize();
+        });
         const auto vol = [](auto& v) { float x = -1; v->GetMasterVolume(&x); return x; };
+        const auto part = [](auto& v) { float a = -1, b = -1; v->GetChannelVolume(0, &a); v->GetChannelVolume(1, &b); return a == b ? a : -1.0f; };
+        const auto muted = [](auto& v) { BOOL x = FALSE; v->GetMute(&x); return x != FALSE; };
         const auto near_to = [](float a, float b) { return std::abs(a - b) < 0.01f; };
-        game_v->SetMasterVolume(0.8f, nullptr);
+        const auto both = [&](float v) { return near_to(vol(game_v), v) && near_to(vol(our_v), v); };
+        const float ones[2] = {1.0f, 1.0f}, none[2] = {0.0f, 0.0f};
+        game_c->SetAllVolumes(2, ones, nullptr);
+        game_v->SetMute(FALSE, nullptr);
+        game_v->SetMasterVolume(1.0f, nullptr);
+        our_v->SetMasterVolume(1.0f, nullptr);
+        Sleep(1500);
+        const float full = level;
+        game_v->SetMasterVolume(0.3f, nullptr);
+        Sleep(900);
+        const float before = level;
+        std::printf("heard of the game: %.3f at 100 %%, %.3f at 30 %%\n", full, before);
+        check(full > 0.05f && before > 0.04f * full && before < 0.5f * full, "the game's note is heard, and its slider works");
         {
             festival::Duck d(note);
+            d.set(0.0f);
+            Sleep(1200);
+            std::printf("heard of the game in a song: %.4f\n", level.load());
+            check(level < 0.03f * before, "in a song nothing of the game is heard");
+            check(near_to(part(game_c), 0.0f) && near_to(part(our_c), 1.0f), "only the game's channels go down");
+            check(near_to(vol(game_v), 0.3f), "the game's slider stays where the player has it");
+            check(near_to(vol(our_v), 0.3f), "our song is no louder than that slider");
+            check(std::filesystem::exists(note), "a note is left while the game is down");
+            game_v->SetMasterVolume(0.1f, nullptr);
+            our_v->SetMasterVolume(0.1f, nullptr);
+            Sleep(1500);
+            check(both(0.1f), "turned down in a song: it stays down");
+            game_v->SetMasterVolume(0.5f, nullptr);
+            Sleep(900);
+            check(both(0.5f), "only the game's slider moved: our song follows");
+            our_v->SetMasterVolume(0.05f, nullptr);
+            Sleep(1500);
+            check(near_to(vol(game_v), 0.5f) && near_to(vol(our_v), 0.05f), "only our song's slider moved: it is left alone");
+            game_v->SetMute(TRUE, nullptr);
+            Sleep(900);
+            check(muted(game_v) && muted(our_v), "muted: our song too");
+            game_v->SetMute(FALSE, nullptr);
+            Sleep(900);
+            check(!muted(game_v) && !muted(our_v), "and back");
+            game_c->SetAllVolumes(2, ones, nullptr);
+            Sleep(900);
+            check(near_to(part(game_c), 0.0f), "the game stays down when its channels are set again");
             d.set(0.2f);
             Sleep(900);
-            check(near_to(vol(game_v), 0.16f), "the game's sound goes down");
-            check(near_to(vol(our_v), 1.0f), "our own song does not");
-            check(std::filesystem::exists(note), "the old volume is written down");
-            game_v->SetMasterVolume(0.7f, nullptr);
-            our_v->SetMasterVolume(0.05f, nullptr);
-            Sleep(900);
-            check(near_to(vol(game_v), 0.16f), "it stays down when the game sets its own level again");
-            check(near_to(vol(our_v), 1.0f) && ours.repairs() > 0, "our song comes back when somebody turns it down");
-            d.set(0.0f);
-            Sleep(900);
-            check(near_to(vol(game_v), 0.0f) && near_to(vol(our_v), 1.0f), "the game can be silent while our song is not");
+            check(near_to(part(game_c), 0.2f), "it can be quiet instead of silent");
             d.set(1.0f);
             Sleep(900);
-            check(near_to(vol(game_v), 0.8f) && !std::filesystem::exists(note), "and comes back as it was");
-            d.set(0.2f);
+            check(near_to(part(game_c), 1.0f) && near_to(vol(game_v), 0.5f) && !std::filesystem::exists(note), "after the song the game is back");
+            check(level > before, "and heard again");
+            d.set(0.0f);
             Sleep(900);
         }
-        check(near_to(vol(game_v), 0.8f), "also when the plugin goes in the middle of a song");
-        { std::ofstream(note) << "0.8 0.16\n"; }
-        game_v->SetMasterVolume(0.16f, nullptr);
+        check(near_to(part(game_c), 1.0f) && !std::filesystem::exists(note), "also when the plugin goes in the middle of a song");
+        { std::ofstream(note) << "channels\n"; }
+        game_c->SetAllVolumes(2, none, nullptr);
         {
             festival::Duck d(note);
             Sleep(900);
-            check(near_to(vol(game_v), 0.8f) && !std::filesystem::exists(note), "after a crash it is put back at the next start");
+            check(near_to(part(game_c), 1.0f) && near_to(vol(game_v), 0.5f), "after a crash it is put back at the next start");
+            ComPtr<IAudioClient> late;
+            ComPtr<IChannelAudioVolume> late_c;
+            constexpr GUID other = {0x1f0a7c52, 0x3d1e, 0x4c60, {0x8a, 0x11, 0x52, 0x9e, 0x07, 0x44, 0xb3, 0x6d}};
+            check(open(late) && SUCCEEDED(late->Initialize(AUDCLNT_SHAREMODE_SHARED, any, 4000000, 0, &fmt, &other)) &&
+                      SUCCEEDED(late->GetService(IID_PPV_ARGS(&late_c))) && SUCCEEDED(late_c->SetAllVolumes(2, none, nullptr)),
+                  "another sound of the game opens later");
+            Sleep(2600);
+            check(late_c && near_to(part(late_c), 1.0f), "and is put back too");
         }
+        check(!std::filesystem::exists(note), "then the note is gone");
+        for (const bool at_once : {false, true}) {
+            { std::ofstream(note) << "0.8 0\n"; }
+            game_v->SetMasterVolume(0.0f, nullptr);
+            festival::Duck d(note);
+            if (at_once)
+                d.set(0.0f);
+            Sleep(900);
+            check(near_to(vol(game_v), 0.8f), at_once ? "the same when a song starts at once" : "a slider left at 0 by version 1.0.0 is put back");
+            if (at_once)
+                check(near_to(vol(our_v), 0.8f), "and our song gets that level");
+        }
+        enough = true;
+        player.join();
         game_v->SetMasterVolume(1.0f, nullptr);
+        our_v->SetMasterVolume(1.0f, nullptr);
         return failures;
     }
     const double seconds = argc > 2 ? std::wcstod(argv[2], nullptr) : 20.0;

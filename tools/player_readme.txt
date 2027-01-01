@@ -64,8 +64,8 @@ Close the game and delete these from the same folder:
 If you do not use VI Emotes, also plugins\vi-emotes-pose.asi and plugins\vi-emotes-pose.ini.
 The files are called "festival" because that was the mod's first name.
 
-If the game closed by itself during a song, start it once more before you remove the mod: it then turns the game's sound
-back up.
+If the game was closed during a song, start it once more before you remove the mod: it then turns the game's sound back on.
+Otherwise the game can stay silent, and the Windows volume mixer does not show why.
 
 
 CREDITS

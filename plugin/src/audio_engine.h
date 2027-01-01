@@ -312,8 +312,6 @@ public:
         return crowd_gain_ * crowd_open_;
     }
     // How often somebody else turned our stream down, and how far the last time
-    int repairs() const { return repairs_; }
-    float turned_down() const { return turned_down_; }
     void mute() // for good: the tests run silently
     {
         std::lock_guard lock(m_);
@@ -452,9 +450,7 @@ private:
         }
         if (!fill(client.Get(), render.Get(), size) || FAILED(client->Start()))
             return;
-        ComPtr<ISimpleAudioVolume> loud;
-        client->GetService(IID_PPV_ARGS(&loud));
-        double next_default_check = qpc_seconds() + 1.0, next_loud = 0.0;
+        double next_default_check = qpc_seconds() + 1.0;
         while (!quit_) {
             WaitForSingleObject(ready, 100);
             if (!fill(client.Get(), render.Get(), size))
@@ -465,22 +461,6 @@ private:
             if (pos > 0)
                 take_clock(static_cast<double>(pos) / static_cast<double>(clock_hz),
                            static_cast<double>(qpc100) * 1e-7);
-            // Nobody turns our stream down: it has a volume of its own on the mod's sound page.
-            if (loud && qpc_seconds() >= next_loud) {
-                next_loud = qpc_seconds() + 0.25;
-                float is = 1.0f;
-                BOOL off = FALSE;
-                if (SUCCEEDED(loud->GetMasterVolume(&is)) && is < 0.99f) {
-                    loud->SetMasterVolume(1.0f, nullptr);
-                    turned_down_ = is;
-                    ++repairs_;
-                }
-                if (SUCCEEDED(loud->GetMute(&off)) && off) {
-                    loud->SetMute(FALSE, nullptr);
-                    turned_down_ = 0.0f;
-                    ++repairs_;
-                }
-            }
             // Follow the default device when the user switches outputs.
             if (qpc_seconds() >= next_default_check) {
                 next_default_check = qpc_seconds() + 1.0;
@@ -595,8 +575,6 @@ private:
         return SUCCEEDED(render->ReleaseBuffer(n, 0));
     }
 
-    std::atomic<int> repairs_{0};
-    std::atomic<float> turned_down_{1.0f};
     mutable std::mutex m_;
     std::thread thread_;
     std::atomic<bool> quit_{false};

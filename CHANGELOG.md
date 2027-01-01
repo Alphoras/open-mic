@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.1
+
+- Fixed: the song ignored the Windows volume mixer and always played at full volume. It now follows the game's slider, and the mod no longer moves that slider
+
 ## 1.0.0
 
 The first version.

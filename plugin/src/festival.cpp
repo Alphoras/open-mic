@@ -30,7 +30,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.0.0";
+constexpr const char* kVersion = "1.0.1";
 
 using festival::AudioEngine;
 using festival::InputPoller;
@@ -386,13 +386,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_radio->say = [](bool warn, const std::string& s) { log(warn ? VISE_LOG_WARN : VISE_LOG_INFO, s); };
     g_duck->say = [](const std::string& s) { log(VISE_LOG_INFO, s); };
     g_input->each_ms = [](double t) {
-        static int told = 0;
-        if (const int n = g_audio->repairs(); n > told && told < 5) { // somebody turned our song down: put right, and written down
-            char b[120];
-            std::snprintf(b, sizeof(b), "our own sound had been turned down to %.2f: put back (%d times so far)", g_audio->turned_down(), n);
-            log(VISE_LOG_WARN, b);
-            told = n;
-        }
         double pos = 0.0;
         const double after = t - g_input->menu_at() < 1.5 ? kHoldInMenu : kHoldAfter;
         g_audio->hush_crowd(t - g_last_poll > after);
