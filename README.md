@@ -1,0 +1,108 @@
+# Open Mic
+
+A rhythm game inside GTA VI. Walk up to a stage, pick a song, and play it with Jason and Lucia, a band behind you and a
+crowd in front.
+
+![Jason and Lucia playing on the Key Lento stage at sunset](docs/stage.jpg)
+
+- **Eight stages on the map**, each with a microphone icon
+- **Four difficulties**, plus Watch, where the band plays by itself
+- Long notes, streaks, overdrive with bursts of sparks, stars
+- A live view of the song's length, the next star, accuracy, early and late hits, and your own best run
+- Eight cameras that cut on the beat, and a crowd that cheers louder the better you play
+- Controller and keyboard, with buttons you can choose yourself
+
+> The files and folders are still called `festival`, the mod's first name.
+
+## What you need
+
+- GTA VI for PC, version 1.0.2.1
+- A build with [VISE](https://github.com/letilav0/VISE), the script platform this mod runs on
+
+VI Emotes is not needed. If you have it, your copy stays as it is.
+
+## Install
+
+Download the zip from the releases, close the game, and copy its `plugins` and `scripts` folders beside `vise_core.dll` (for
+Tequila's native version: into its `native` folder). If you are asked about replacing `vi-emotes-pose`, skip it: your own copy
+of VI Emotes is the right one. The README in the zip also says how to remove the mod.
+
+### From this folder
+
+With PowerShell 7:
+
+```powershell
+pwsh install.ps1 -Bin "<the folder that has vise_core.dll>"
+```
+
+`remove.ps1` takes everything out again, and only what the installer put there. `-Release` leaves out the tools for making the mod.
+
+`build/festival.asi` has to be there first: see [Building it](#building-it).
+
+## Play
+
+1. Go to a microphone on the map. Close by, a small one floats over the stage.
+2. Hold **L2** (or the right mouse button) and look at the stage. The camera turns to it and the game's own prompt appears.
+3. Press it and pick a song.
+
+| | Controller | Keyboard |
+| --- | --- | --- |
+| Lanes | L2, L1, R1, R2 | D, F, J, K |
+| Overdrive | Cross, Circle, Square or Triangle | Space |
+| Pause or leave | hold D-pad down | hold Delete |
+
+Other layouts, your own buttons, note speed and both volumes are under **Settings** on the song page.
+
+Glowing notes charge the overdrive. From half full you can start it: it doubles your points.
+
+## Songs
+
+The songs are the radio's, and there is nothing to set up. Open Mic reads them straight out of the `audio.rpf` of **your own
+copy** of the game while you play. It only reads that file. Nothing is copied, and the download has no game music in it: only
+the note charts and a list of where each song starts.
+
+If your game has another version and the songs have moved, the mod searches the file for them once, in the background, and
+remembers what it found. If the file cannot be read, the song page says why.
+
+### Making new charts
+
+Players do not need this. `tools/radio_songs.py` listens to the radio's songs and writes the charts. It needs Python with
+NumPy and SciPy, ffmpeg, and OpenRAGE:
+
+```powershell
+$env:OPENRAGE = "<openrage.exe>"
+$env:OPENRAGE_GAME_DIR = "<your game folder>"
+python tools/radio_songs.py fill
+```
+
+The copies it makes in `songs/radio` are the game's music: keep them to yourself (git leaves them out). `songs/radio/places.txt` says where each song
+lies in the game's file (number, start, size, the song's own number, its length). A new song without a line there is played
+from its copy, on your PC only, and its sound never goes into a release.
+
+## Building it
+
+`plugin/build.ps1` makes `build/festival.asi` with Microsoft's C++ Build Tools 2022. `tools/make_release.ps1` then makes the zip for
+players in `dist/`, and stops if anything is in it that does not belong there.
+
+| Folder | What is in it |
+| --- | --- |
+| `plugin/` | `festival.asi`: reads the song from the game's file, plays it, knows which moment you are hearing, and stamps button presses with it |
+| `scripts/` | The game side, in Luau. `festival.luau` is the mod; `lib/` has the stage, the screens and the meters |
+| `clips/` | The band's movements (`out/*.vian`) and what makes them. The body motion it starts from comes out of the game and is not here (`mocap.py` takes it from your own copy) |
+| `songs/` | `radio/`: a chart for each radio song and the list of where it lies in the game's file, without any music. `test_track/`: the track the timing is measured with; players do not get it |
+| `tools/` | Makes the charts, the crowd's sounds and the pictures |
+| `tests/` | Everything that can be checked without the game |
+| `third_party/` | VI Emotes' movement plugin, unchanged, with its licence |
+
+`tests/run_all.ps1` runs every check. It plays whole songs against a stand-in for the game and needs a build with VISE
+(`OPENMIC_BIN`) and VISE's source (`VISE_SOURCE`).
+
+## Credits
+
+Crowd sounds by Gregor Quendel (CC BY 4.0), movement plugin from VI Emotes (MIT), letters in Roboto (Apache 2.0), Barlow Condensed and Lexend (both OFL 1.1). Body movement is adapted from the game's own animations. Links and
+licences are in [CREDITS.txt](CREDITS.txt).
+
+The mod's own code is under the [MIT licence](LICENSE). That does not cover the work of others listed in the credits, or the body movement
+adapted from the game's animations.
+
+Open Mic is a fan project. It is not made, supported or approved by Rockstar Games or Take-Two Interactive.

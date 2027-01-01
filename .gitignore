@@ -1,0 +1,30 @@
+# Built here
+/build/
+/dist/
+__pycache__/
+*.obj
+*.exp
+*.lib
+
+# The game's own music and motion: for your own PC only, never online. The charts (songs/radio/*/chart.luau) hold no music.
+/songs/radio/**/*.m4a
+/songs/radio/**/*.wav
+/songs/radio/measured.json
+/clips/body_loops.npz
+
+# Too big for GitHub; tools/make_crowd.py says where to get it
+/third_party/crowd/
+
+# This PC: what is installed where, shortcuts, notes, old files
+/installed/
+/local/
+/release/
+HANDOFF.md
+AGENTS.md
+CLAUDE.md
+.claude/
+.vscode/
+
+# Windows
+Thumbs.db
+desktop.ini

@@ -1,0 +1,28 @@
+Open Mic's own code: Copyright (c) 2027 Alphora, MIT licence, text in licences/LICENSE.txt
+
+Open Mic uses the work of others. Thank you!
+
+Crowd sounds
+  "Free Crowd Cheering Sounds" by Gregor Quendel
+  https://gregor-quendel.itch.io/free-crowd-cheering-sounds
+  Licence: Creative Commons Attribution 4.0 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+  Changed for this mod: shortened, blended into a loop, evened out in volume, faded and compressed.
+  (Licence as stated on that page on 31 December 2026.)
+
+Body movement
+  Adapted from the game's own animations. Arms, hands and instrument playing were made for this mod.
+
+Movement plugin: vi-emotes-pose.asi 1.0.64
+  From VI Emotes by the VI Emotes Contributors, unchanged
+  https://github.com/skicarver522/VI-Emotes
+  Licence: MIT, text in licences/vi-emotes-LICENSE.txt. It contains parts of VISE (MIT, licences/vi-emotes-LICENSE-VISE.txt).
+
+Script platform
+  Open Mic runs on VISE, and its plugin is built with VISE's header
+  https://github.com/letilav0/VISE
+  Licence: MIT, text in licences/VISE-LICENSE.txt
+
+Big letters
+  Roboto Medium by Google, Apache License 2.0, text in fonts/Roboto-LICENSE.txt
+  Barlow Condensed by The Barlow Project Authors, SIL Open Font License 1.1, text in fonts/Barlow-LICENSE.txt
+  Lexend by The Lexend Project Authors, SIL Open Font License 1.1, text in fonts/Lexend-LICENSE.txt
