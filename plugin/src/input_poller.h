@@ -27,6 +27,7 @@ enum PadBit : uint32_t {
     PAD_SQUARE = 1u << 6,   // X
     PAD_TRIANGLE = 1u << 7, // Y
     PAD_MENU = 1u << 20,    // what opens the game's own menus; never a lane
+    PAD_TILT = 1u << 21,    // a guitar held up
     PAD_L1 = 1u << 8,
     PAD_R1 = 1u << 9,
     PAD_L2 = 1u << 10,
@@ -47,6 +48,7 @@ inline uint32_t pad_bit(std::string_view n)
         {"SQUARE", "X", PAD_SQUARE},     {"TRIANGLE", "Y", PAD_TRIANGLE},
         {"L1", "LB", PAD_L1},            {"R1", "RB", PAD_R1},
         {"L2", "LT", PAD_L2},            {"R2", "RT", PAD_R2},
+        {"TILT", "TILT", PAD_TILT},
     };
     for (const auto& e : names)
         if (n == e.a || n == e.b)
@@ -93,16 +95,50 @@ inline bool parse_sony_report(uint16_t pid, const uint8_t* d, size_t len, uint32
     return true;
 }
 
+// A guitar held up. Xbox guitars are said to report it on the right stick's Y, but not all from the same place: so the first
+// moment is how it is held, and a big change from there, either way, counts once until it is back.
+struct Tilt {
+    static constexpr double kSettle = 0.25, kSure = 0.040; // s; a hard strum shakes it for less than that
+    static constexpr int kOn = 14000, kOff = 8000;
+    double began = -1, over = -1, sum = 0;
+    int n = 0, rest = 0, lowest = 32767, highest = -32768;
+    bool up = false;
+
+    bool feed(int y, double t)
+    {
+        if (began < 0)
+            began = t;
+        lowest = std::min(lowest, y);
+        highest = std::max(highest, y);
+        if (t - began < kSettle || n == 0) {
+            sum += y;
+            rest = static_cast<int>(sum / ++n);
+            return false;
+        }
+        const int off = std::abs(y - rest);
+        if (off < (up ? kOff : kOn)) {
+            over = -1;
+            up = false;
+        } else if (!up) {
+            if (over < 0)
+                over = t;
+            up = t - over >= kSure;
+        }
+        return up;
+    }
+};
+
 struct LaneEvent {
     double t; // QPC seconds
     int lane; // 1..kLanes
     bool down;
+    int frets;   // which of lanes 1-4 a controller holds since, a bit each
     char source; // 'k' keyboard, 'x' XInput, 'h' DualSense / DualShock 4, 's' script
 };
 
 class InputPoller {
 public:
-    static constexpr int kLanes = 6; // up to five notes and the power-up
+    static constexpr int kLanes = 8; // four notes, the overdrive, and for a guitar the strum bar up and down, and the tilt
 
     ~InputPoller() { shutdown(); }
 
@@ -137,6 +173,7 @@ public:
         if (on && !listening_) {
             events_.clear();
             down_.fill(0);
+            ++round_;
         }
         listening_ = on;
     }
@@ -146,6 +183,11 @@ public:
         std::vector<LaneEvent> out;
         out.swap(events_);
         return out;
+    }
+    // For the tests: the buttons of a controller that is not there
+    void inject_pad(uint32_t buttons)
+    {
+        report_pad('p', buttons, test_pad_, qpc_seconds());
     }
     void inject(int lane, bool down) { report('s', lane, down, qpc_seconds()); }
 
@@ -158,10 +200,25 @@ public:
     bool any_window = false;
     // Called about every millisecond while listening. Set it before start().
     std::function<void(double)> each_ms;
+    // Lines for the log that help to find out how a guitar behaves
+    std::function<void(const std::string&)> say;
 
 private:
     std::atomic<double> menu_at_{-1e9};
-    static int source_bit(char s) { return s == 'k' ? 1 : s == 'x' ? 2 : s == 'h' ? 4 : 8; }
+    static int source_bit(char s) { return s == 'k' ? 1 : s == 'x' ? 2 : s == 'h' ? 4 : s == 'p' ? 16 : 8; }
+
+    struct Pad {
+        uint32_t before = 0;
+        unsigned round = 0;
+    };
+    // The frets that are down, not counting the keyboard
+    int frets() const
+    {
+        int f = 0;
+        for (int i = 0; i < 4; ++i)
+            f |= (down_[i] & ~source_bit('k')) ? 1 << i : 0;
+        return f;
+    }
 
     void report(char source, int lane, bool down, double t)
     {
@@ -175,10 +232,15 @@ private:
         if ((was != 0) == (held != 0))
             return;
         if (events_.size() < 512)
-            events_.push_back({t, lane, held != 0, source});
+            events_.push_back({t, lane, held != 0, frets(), source});
     }
-    void report_pad(char source, uint32_t now, uint32_t& before, double t)
+    void report_pad(char source, uint32_t now, Pad& pad, double t)
     {
+        if (const unsigned r = round_; pad.round != r) { // listening began anew: what is down counts as pressed now
+            pad.round = r;
+            pad.before = 0;
+        }
+        const uint32_t before = pad.before;
         if (now == before)
             return;
         std::array<uint32_t, kLanes> pads;
@@ -188,12 +250,12 @@ private:
         }
         if (now & PAD_MENU)
             menu_at_ = t;
-        for (int i = 0; i < kLanes; ++i) {
+        for (int i = 0; i < kLanes; ++i) { // the frets come before the strum bar, so a strum knows its frets
             const bool a = (before & pads[i]) != 0, b = (now & pads[i]) != 0;
             if (a != b)
                 report(source, i + 1, b, t);
         }
-        before = now;
+        pad.before = now;
     }
 
     bool in_front()
@@ -215,21 +277,42 @@ private:
         GetSystemDirectoryW(sys, MAX_PATH);
         HMODULE xi = LoadLibraryW((std::wstring(sys) + L"\\xinput1_4.dll").c_str());
         const auto get_state = xi ? reinterpret_cast<GetState>(GetProcAddress(xi, "XInputGetState")) : nullptr;
-        int slot = -1;
+        using GetCaps = DWORD(WINAPI*)(DWORD, DWORD, XINPUT_CAPABILITIES*);
+        const auto get_caps = xi ? reinterpret_cast<GetCaps>(GetProcAddress(xi, "XInputGetCapabilities")) : nullptr;
+        std::array<Tilt, 4> tilt;
+        unsigned round = 0;
+        int told = 0;
+        // After a song: how far the stick went that should be the tilt
+        const auto tell_range = [&] {
+            for (int i = 0; i < 4; ++i)
+                if (say && tilt[i].n > 0 && told < 40) {
+                    ++told;
+                    char b[160];
+                    std::snprintf(b, sizeof(b), "guitar: controller %d, right stick up and down: at rest %d, went from %d to %d", i + 1, tilt[i].rest, tilt[i].lowest, tilt[i].highest);
+                    say(b);
+                }
+            tilt = {};
+        };
+        uint32_t slots = 0; // the XInput controllers that are there, a bit each: a guitar is often not the first
+        bool look = true;
         double next_scan = 0.0, last = qpc_seconds(), gap_since = last, worst = 0.0;
-        uint32_t pad_before = 0;
+        Pad pad_before;
         std::array<bool, kLanes> key_before{};
         while (!quit_) {
             bool on;
+            bool guitar;
             std::array<int, kLanes> keys;
             {
                 std::lock_guard lock(m_);
                 on = listening_;
                 keys = vk_;
+                guitar = pad_[7] != 0;
             }
             if (!on) {
                 key_before.fill(false);
-                pad_before = 0;
+                pad_before = {};
+                look = true;
+                tell_range();
                 Sleep(20);
                 last = gap_since = qpc_seconds();
                 worst = 0.0;
@@ -263,25 +346,38 @@ private:
             }
             if (!get_state)
                 continue;
-            if (slot < 0 && t >= next_scan) { // asking for absent pads is slow: every 2 s
+            if (const unsigned r = round_; r != round) {
+                round = r;
+                tell_range();
+            }
+            if ((slots == 0 || look) && t >= next_scan) { // asking for absent pads is slow: every 2 s
                 next_scan = t + 2.0;
+                look = false;
                 XINPUT_STATE s{};
                 for (DWORD i = 0; i < 4; ++i)
                     if (get_state(i, &s) == ERROR_SUCCESS) {
-                        slot = static_cast<int>(i);
+                        slots |= 1u << i;
+                        if (XINPUT_CAPABILITIES c{}; guitar && say && get_caps && told < 40 && get_caps(i, 0, &c) == ERROR_SUCCESS) {
+                            ++told;
+                            char line[160];
+                            std::snprintf(line, sizeof(line), "guitar: controller %lu is of kind %d (6, 7 and 11 are guitars, 1 a normal one); right stick %d, %d", i + 1, c.SubType,
+                                          s.Gamepad.sThumbRX, s.Gamepad.sThumbRY);
+                            say(line);
+                        }
                         pad_kind_ = "xinput";
-                        break;
                     }
             }
-            if (slot >= 0) {
-                XINPUT_STATE s{};
-                if (get_state(static_cast<DWORD>(slot), &s) != ERROR_SUCCESS) {
-                    slot = -1;
-                    pad_kind_ = "none";
-                    report_pad('x', 0, pad_before, t);
-                } else {
+            if (slots != 0) {
+                uint32_t b = 0;
+                for (DWORD i = 0; i < 4; ++i) {
+                    if (!(slots & (1u << i)))
+                        continue;
+                    XINPUT_STATE s{};
+                    if (get_state(i, &s) != ERROR_SUCCESS) {
+                        slots &= ~(1u << i);
+                        continue;
+                    }
                     const WORD w = s.Gamepad.wButtons;
-                    uint32_t b = 0;
                     if (w & XINPUT_GAMEPAD_DPAD_UP) b |= PAD_UP;
                     if (w & XINPUT_GAMEPAD_DPAD_DOWN) b |= PAD_DOWN;
                     if (w & XINPUT_GAMEPAD_DPAD_LEFT) b |= PAD_LEFT;
@@ -295,8 +391,21 @@ private:
                     if (w & XINPUT_GAMEPAD_RIGHT_SHOULDER) b |= PAD_R1;
                     if (s.Gamepad.bLeftTrigger > 60) b |= PAD_L2;
                     if (s.Gamepad.bRightTrigger > 60) b |= PAD_R2;
-                    report_pad('x', front ? b : 0u, pad_before, t);
+                    if (guitar) {
+                        const bool was = tilt[i].up;
+                        if (tilt[i].feed(s.Gamepad.sThumbRY, t))
+                            b |= PAD_TILT;
+                        if (tilt[i].up && !was && say && told < 40) {
+                            ++told;
+                            char line[120];
+                            std::snprintf(line, sizeof(line), "guitar: controller %lu was tilted, from %d to %d", i + 1, tilt[i].rest, s.Gamepad.sThumbRY);
+                            say(line);
+                        }
+                    }
                 }
+                if (slots == 0)
+                    pad_kind_ = "none";
+                report_pad('x', front ? b : 0u, pad_before, t);
             }
         }
         if (timer)
@@ -378,7 +487,7 @@ private:
             pad_kind_ = (pid == 0x05C4 || pid == 0x09CC) ? "dualshock4" : "dualsense";
             HidD_SetNumInputBuffers(h, 64);
             std::vector<uint8_t> buf(len);
-            uint32_t before = 0;
+            Pad before;
             bool lost = false;
             while (!quit_ && !lost) {
                 {
@@ -428,6 +537,8 @@ private:
     std::array<int, kLanes> down_{};
     std::vector<LaneEvent> events_;
     bool listening_ = false;
+    std::atomic<unsigned> round_{0}; // how often listening began
+    Pad test_pad_;
 };
 
 } // namespace festival

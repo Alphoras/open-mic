@@ -174,7 +174,7 @@ end
 -- Buttons
 -- ---------------------------------------------------------------------
 local SHAPE = { CROSS = "A", CIRCLE = "B", SQUARE = "X", TRIANGLE = "Y" }
-local XNAME = { L1 = "LB", R1 = "RB", L2 = "LT", R2 = "RT" }
+local XNAME = { L1 = "LB", R1 = "RB", L2 = "LT", R2 = "RT", SHARE = "BACK" }
 local SAY = { PAGEUP = "PgUp", PAGEDOWN = "PgDn", ENTER = "Enter", DELETE = "Delete", SPACE = "Space", SEMICOLON = ";", COMMA = ",", PERIOD = ".",
     LEFT = "Left", RIGHT = "Right", UP = "Up", DOWN = "Down" }
 local function drawn(b: string, pad: boolean): string? -- the picture there is for a button, if any

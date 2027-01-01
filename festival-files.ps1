@@ -13,6 +13,7 @@ $FestivalFiles = [ordered]@{
     'scripts\lib\festival_look.luau'               = 'scripts\lib\festival_look.luau'
     'scripts\lib\festival_song_page.luau'          = 'scripts\lib\festival_song_page.luau'
     'scripts\lib\festival_screens.luau'            = 'scripts\lib\festival_screens.luau'
+    'scripts\lib\festival_guitar.luau'             = 'scripts\lib\festival_guitar.luau'
     'scripts\lib\festival_meters.luau'             = 'scripts\lib\festival_meters.luau'
     'scripts\lib\festival_native.luau'             = 'scripts\lib\festival_native.luau'
     'scripts\lib\festival_focus.luau'              = 'scripts\lib\festival_focus.luau'

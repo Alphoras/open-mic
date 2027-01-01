@@ -3,7 +3,7 @@
 param([string]$Bin = ($env:OPENMIC_BIN ?? "$PSScriptRoot\..\..\LMB\bin"), [string]$Vise = ($env:VISE_SOURCE ?? "$PSScriptRoot\..\..\Forge\vise-authorized"),
       [string]$Audio = ($env:OPENMIC_AUDIO ?? "$PSScriptRoot\..\..\..\Game\audio.rpf"), # the game's own file, only read
       [string]$Package, # an unpacked release: the mod is taken from there and from nowhere else (modes page and bare)
-      [string]$Script, [string[]]$Modes = @('song', 'clean', 'alone', 'solo', 'fetch', 'freeze', 'pause', 'stop', 'knocked', 'timing', 'radio', 'watch', 'tour', 'retour', 'page', 'drink', 'bare', 'break', 'wanted') + (0..7 | ForEach-Object { "stage$_" }) + "stage0fixed")
+      [string]$Script, [string[]]$Modes = @('song', 'clean', 'alone', 'solo', 'fetch', 'freeze', 'pause', 'stop', 'knocked', 'timing', 'radio', 'watch', 'tour', 'retour', 'page', 'drink', 'bare', 'break', 'wanted') + (0..7 | ForEach-Object { "stage$_" }) + "stage0fixed" + 'guitar' + 'strum' + 'guitarbreak')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $Bin, $Vise = (Resolve-Path $Bin).Path, (Resolve-Path $Vise).Path
@@ -64,6 +64,13 @@ $jobs = foreach ($m in $Modes) {
     if ($m -eq 'retour') { New-Item -ItemType Directory -Force "$d\bin\scripts\.data" | Out-Null; Copy-Item "$PSScriptRoot\data\tour_picks_2026-12-31.json" "$d\bin\scripts\.data\festival.json" -Force } # 8, 10 and 16 are left
     if ($m -eq 'tour') { New-Item -ItemType Directory -Force "$d\bin\scripts\.data" | Out-Null; Set-Content "$d\bin\scripts\.data\festival.json" '{"own_stages":1}' } # every place is still to be seen
     if ($m -match '^stage(\d)') { New-Item -ItemType Directory -Force "$d\bin\scripts\.data" | Out-Null; Copy-Item "$PSScriptRoot\data\tour_picks_final.json" "$d\bin\scripts\.data\festival.json" -Force; Copy-Item "$PSScriptRoot\data\kept.txt" $d -Force; Set-Content "$d\kit.txt" (Get-Content "$PSScriptRoot\data\kits.txt")[[int]$Matches[1]] }
+    if ($m -in 'guitar', 'strum', 'guitarbreak') { # the strum bar counts as held down all the time; for the menu Delete is the guitar's Back button
+        New-Item -ItemType Directory -Force "$d\bin\scripts\.data" | Out-Null
+        Set-Content "$d\bin\scripts\.data\festival.json" (@{ buttons_name = 'Guitar'; strumming = ($m -eq 'strum') } | ConvertTo-Json -Compress)
+        $pad = 'local vise = setmetatable({ input = setmetatable({ is_down = function(k) return k ~= "DELETE" and vise.input.is_down(k) end, pad_is_down = function(b) return b == "DPAD_DOWN" or b == "SHARE" and vise.input.is_down("DELETE") end }, { __index = vise.input }) }, { __index = vise }) '
+        if ($m -eq 'strum') { Copy-Item "$PSScriptRoot\guitar_test.luau" "$d\bin\scripts\lib\festival_guitar_test.luau" -Force; $pad += 'require("festival_guitar_test") ' }
+        $f = "$d\bin\scripts\festival.luau"; Set-Content $f ($pad + (Get-Content -Raw $f)) -NoNewline
+    }
     if ($m -in 'page', 'drink', 'bare', 'break') { # near the first stage, Practice played last; and a prompt that the P key presses
         New-Item -ItemType Directory -Force "$d\bin\scripts\.data" | Out-Null
         $saved = Get-Content -Raw "$PSScriptRoot\data\tour_picks_final.json" | ConvertFrom-Json; $saved | Add-Member song test_track -Force; $saved | Add-Member level medium -Force
@@ -77,8 +84,8 @@ $jobs = foreach ($m in $Modes) {
         $f = "$d\bin\scripts\festival.luau"; Set-Content $f ($sized + (Get-Content -Raw $f)) -NoNewline
         $f = "$d\bin\scripts\lib\festival_native.luau"; Set-Content $f ($fake + "`n" + (Get-Content -Raw $f)) -NoNewline
     }
-    if ($m -notin 'timing', 'radio' -and -not ($Package -and $m -eq 'bare')) { python "$PSScriptRoot\shorten_song.py" "$d\bin\scripts" $(if ($m -eq 'song') { 34 } else { 14 }); if ($LASTEXITCODE) { throw 'The song was not shortened.' } }
-    $p = Start-Process $exe -ArgumentList $m, "`"$d\bin`"", "`"$Bin\profiles\natives.1.0.2.1.json`"", "`"$PSScriptRoot\data\rig_bones.txt`"" -WorkingDirectory $d `
+    if ($m -notin 'timing', 'radio' -and -not ($Package -and $m -eq 'bare')) { python "$PSScriptRoot\shorten_song.py" "$d\bin\scripts" $(if ($m -in 'song', 'guitar', 'strum') { 34 } else { 14 }); if ($LASTEXITCODE) { throw 'The song was not shortened.' } }
+    $p = Start-Process $exe -ArgumentList $(if ($m -eq 'guitarbreak') { 'break' } else { $m }), "`"$d\bin`"", "`"$Bin\profiles\natives.1.0.2.1.json`"", "`"$PSScriptRoot\data\rig_bones.txt`"" -WorkingDirectory $d `
         -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt" -PassThru -WindowStyle Hidden
     $null = $p.Handle
     [pscustomobject]@{ Mode = (Split-Path $d -Leaf); Process = $p; Out = "$d\out.txt" }

@@ -743,7 +743,7 @@ int main(int argc, char** argv)
         return 2;
     timeBeginPeriod(1); // sleeps to the millisecond, or the rig itself would be the coarsest clock here
     const std::string asked = argv[1]; // two are other modes with a twist
-    const std::string mode = asked == "drink" || asked == "bare" ? "page" : asked == "break" || asked == "wanted" ? "stop" : asked == "solo" ? "alone" : asked;
+    const std::string mode = asked == "drink" || asked == "bare" ? "page" : asked == "break" || asked == "wanted" ? "stop" : asked == "solo" ? "alone" : asked == "guitar" || asked == "strum" ? "clean" : asked;
     g_drink = asked == "drink";
     g_stars = asked == "wanted" ? 1 : 0;
     int stars_sent = 0, stars_later = -1, calm_at_end = -1;
@@ -836,7 +836,24 @@ int main(int argc, char** argv)
         if (mode == "page") // you walk up to the first of them
             g_things[1].pos = {g_kept.at(0).x + 1, g_kept.at(0).y, g_kept.at(0).z + 1};
     }
-    const auto press = fest_mod.symbol<void (*)(int, int)>("festival_test_press");
+    const auto press_lane = fest_mod.symbol<void (*)(int, int)>("festival_test_press");
+    const auto press_pad = fest_mod.symbol<void (*)(unsigned)>("festival_test_pad");
+    const bool guitar = asked == "guitar" || asked == "strum";
+    auto press = [&, frets = 0u, up = false](int lane, int down) mutable { // on a guitar: A B Y X LB, and the D-pad to strum
+        if (!guitar)
+            return press_lane(lane, down);
+        static const unsigned fret[] = {1u << 4, 1u << 5, 1u << 7, 1u << 6, 1u << 8};
+        if (lane == 5 && asked == "strum") // here the overdrive is started by the tilt
+            return press_pad(frets | (down ? 1u << 21 : 0));
+        if (lane > 0)
+            frets = down ? frets | fret[lane - 1] : frets & ~fret[lane - 1];
+        press_pad(frets);
+        if (lane == 0 || (down && lane <= 4 && asked == "guitar")) { // the bar moves in both modes; only in one of them does it play
+            up = !up;
+            press_pad(frets | (up ? 1u : 2u));
+            press_pad(frets);
+        }
+    };
     const auto song_time = fest_mod.symbol<double (*)()>("festival_test_song_time");
     g_song_time = song_time;
     fest_mod.symbol<void (*)()>("festival_test_mute")();
@@ -940,10 +957,14 @@ int main(int argc, char** argv)
                 press(5, 1);
                 press(5, 0);
             }
+            bool strum = false;
             while (t > -900 && i < plan.size() && t >= plan[i].t) {
                 press(plan[i].lane, plan[i].down);
+                strum |= asked == "strum" && plan[i].down;
                 ++i;
             }
+            if (strum) // all frets of a chord, then the bar once
+                press(0, 1);
         }
     });
 
@@ -1553,6 +1574,13 @@ int main(int argc, char** argv)
         }
         check(fitted == 2, "keyboard and drums were moved to the hands");
         check(g_fx.empty() && (mode == "stop" || mode == "knocked" || g_fx_made > 0), "sparks and flames were put out");
+        if (guitar) {
+            check(has("layout 4") && has("layout 4 with strumming") == (asked == "strum"), "the guitar was kept as the controller");
+            check(!has("the menu: "), "the strum bar held down does not open the menu");
+            check(has("overdrive with"), asked == "strum" ? "the tilt starts the overdrive" : "the orange fret starts the overdrive");
+            check(asked != "strum" || (has("[guitar test]") && !has("[guitar test] FAIL")), "what a strum plays, case by case");
+            check(has("guitar: 0 wrong strums") || asked != "strum", "no strum was taken for a wrong one");
+        }
         if (mode == "song" || mode == "clean")
             check(has("12 cheer, 1 clap instead"), "nearly everyone cheers; who cannot claps along");
         if (mode == "pause") {

@@ -334,6 +334,58 @@ int wmain(int argc, wchar_t** argv)
     std::printf("input thread: longest gap in the last second %.2f ms; controller: %s\n", in.poll_gap_ms(), in.pad_kind());
     check(in.poll_gap_ms() > 0.0 && in.poll_gap_ms() < 8.0, "buttons are read at least every 8 ms");
 
+    // A guitar: the frets are A B Y X, the strum bar is the D-pad
+    const uint32_t frets[] = {PAD_CROSS, PAD_CIRCLE, PAD_TRIANGLE, PAD_SQUARE, PAD_L1};
+    for (int lane = 1; lane <= 5; ++lane)
+        in.bind(lane, 0, frets[lane - 1]);
+    const auto played = [&in](std::initializer_list<uint32_t> steps, int gap_ms = 2) {
+        in.take();
+        for (const uint32_t s : steps) {
+            in.inject_pad(s);
+            Sleep(gap_ms);
+        }
+        std::string out;
+        for (const auto& e : in.take())
+            out += (e.down ? "+" : "-") + std::to_string(e.lane);
+        return out;
+    };
+    const uint32_t G = PAD_CROSS, R = PAD_CIRCLE, O = PAD_L1, U = PAD_UP, D = PAD_DOWN;
+    check(played({G, G | D, G, 0}) == "+1-1", "guitar without strumming: a fret plays, the strum bar does nothing");
+    in.bind(6, 0, PAD_UP);
+    in.bind(7, 0, PAD_DOWN);
+    in.bind(8, 0, PAD_TILT);
+    check(played({G, G | D, G | U, G, 0}) == "+1+7+6-7-6-1", "the strum bar down and up, and the fret");
+    check(played({O, O | PAD_TILT, O, 0}) == "+5+8-8-5", "the tilt counts beside the orange fret");
+    in.take();
+    in.inject_pad(G | R | D);
+    const auto s = in.take();
+    check(s.size() == 3 && s[2].lane == 7 && s[2].frets == 3, "a strum knows its frets, also those of the same moment");
+    in.listen(false);
+    in.listen(true);
+    in.inject_pad(G | R);
+    const auto again = in.take();
+    check(again.size() == 2 && again[1].frets == 3, "frets still down after a pause are known");
+    in.inject_pad(0);
+
+    const auto tilts = [](std::initializer_list<std::pair<double, int>> parts) { // seconds at a height; how often it fires
+        Tilt tilt;
+        int fired = 0;
+        double t = 10;
+        bool was = false;
+        for (const auto& [secs, y] : parts)
+            for (const double end = t + secs; t < end; t += 0.001) {
+                const bool up = tilt.feed(y, t);
+                fired += up && !was;
+                was = up;
+            }
+        return fired;
+    };
+    check(tilts({{2, 1500}, {1, 30000}, {1, 1500}, {1, 30000}}) == 2, "held up twice: two tilts");
+    check(tilts({{2, -32768}, {1, 0}}) == 1, "another place to rest");
+    check(tilts({{2, 20000}, {1, -5000}}) == 1, "the other way round");
+    check(tilts({{2, 0}, {0.02, 32000}, {1, 0}, {1, 9000}}) == 0, "a shake or a small move is no tilt");
+    check(tilts({{1, 0}, {1, 20000}, {1, 11000}, {1, 20000}}) == 1, "one tilt that wavers");
+
     uint32_t b = 0;
     uint8_t usb[64] = {0x01};
     usb[8] = 0x20 | 0x06; // cross + d-pad left

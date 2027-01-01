@@ -18,11 +18,12 @@ local TIPS = {
     "The longer your streak, the more each note is worth, and the louder the crowd.",
     "Notes feel early or late at first? The mod learns your timing while you play.",
     "Choose Watch as the difficulty to sit back and see the band play.",
-    "Your own buttons and the speed of the notes: open Settings on the song page.",
+    "Custom buttons and the speed of the notes: open Settings on the song page.",
     "Every stage has a microphone on the big map.",
 }
 local BREAK = { { "resume", "Resume" }, { "restart", "Start over" }, { "controls", "Settings" }, { "songs", "Another song" }, { "quit", "Leave the stage" } }
 local ROWS = { "pad", "own_pad", "keys", "own_keys", "speed", "music", "crowd", "done" }
+local GUITAR_ROWS = { "pad", "strum", "keys", "own_keys", "speed", "music", "crowd", "done" } -- its frets are where they are
 
 function Screens.new(c: any): any
     local M = { kind = "break", at = 1, opened = 0.0, capture = nil :: any, progress = 0.0, tip = 1, back_to = nil :: string? }
@@ -84,7 +85,7 @@ function Screens.new(c: any): any
             end
             return nil
         end
-        local row = ROWS[M.at]
+        local row = (if set.info().pad.guitar then GUITAR_ROWS else ROWS)[M.at]
         local by = (if hit.right then 1 else 0) - (if hit.left then 1 else 0)
         if hit.back or (hit.play and row == "done") then
             if M.back_to then
@@ -107,9 +108,9 @@ function Screens.new(c: any): any
     -- Drawing, in the style of the game's own settings (festival_look.luau)
     -- ---------------------------------------------------------------------
     -- Your buttons, each over the colour of its lane. `s`: how high a button is
-    local function lanes(x: number, y: number, s: number, pad: boolean, names: { string }, a: number)
+    local function lanes(x: number, y: number, s: number, pad: boolean, names: { string }, a: number, colours: any?)
         for i = 1, 5 do
-            local col = if i == 5 then c.over else c.lanes[i]
+            local col = if i == 5 then c.over else (colours or c.colours(pad))[i]
             rect(x, y + s * 1.2, s * 1.5, s * 0.12, col[1], col[2], col[3], a)
             if names[i] then
                 L.key(names[i], pad, x + s * 0.75 - L.key_wide(names[i], pad, s * 0.92) / 2, y + s * 0.55, s * 0.92, a)
@@ -141,9 +142,9 @@ function Screens.new(c: any): any
     end
 
     -- At the bottom right during a song, where the game has its own prompts
-    function M.draw_exit(w: number, h: number, pad: boolean, share: number)
+    function M.draw_exit(w: number, h: number, pad: boolean, share: number, button: string)
         L.begin(h)
-        L.prompts(w - 27 * L.u, 691 * L.u, { { "Hold to pause or exit", if pad then "DPAD_DOWN" else "DELETE" } }, pad, 1, share)
+        L.prompts(w - 27 * L.u, 691 * L.u, { { "Hold to pause or exit", if pad then button else "DELETE" } }, pad, 1, share)
     end
 
     local function draw_break(w: number, h: number)
@@ -166,10 +167,13 @@ function Screens.new(c: any): any
         L.prompts(w - 27 * u, 691 * u, { { "Select", P.button("play") }, { "Resume", P.button("back") } }, P.pad, a)
     end
 
-    local NAMES = { "Controller", "Choose your own buttons", "Keyboard", "Choose your own keys", "Note speed", "Song volume", "Crowd volume", "Done" }
+    local NAMES = { pad = "Controller buttons", own_pad = "Set custom buttons", strum = "Strumming", keys = "Keyboard keys", own_keys = "Set custom keys",
+        speed = "Note speed", music = "Song volume", crowd = "Crowd volume", done = "Done" }
     local ABOUT = {
-        pad = "The buttons for the four lanes and the overdrive.", own_pad = "Press five buttons in a row: one for each lane, then the overdrive.",
-        keys = "The keys for the four lanes and the overdrive.", own_keys = "Press five keys in a row: one for each lane, then the overdrive.",
+        pad = "For the four lanes and the overdrive. Controller and keyboard both work at any time.",
+        guitar = "For Xbox-style guitars. Orange or tilt starts the overdrive. Hold Back for the menu.",
+        strum = "On: hold the frets and strum. Off: just press the frets.", own_pad = "Press five buttons in a row: one for each lane, then the overdrive.",
+        keys = "For the four lanes and the overdrive. Controller and keyboard both work at any time.", own_keys = "Press five keys in a row: one for each lane, then the overdrive.",
         speed = "How fast the notes come towards you. The song itself stays as fast as it is.", music = "How loud the song is.",
         crowd = "How loud the crowd is. You hear it when you change it.", done = "Everything here is saved already.",
     }
@@ -187,14 +191,18 @@ function Screens.new(c: any): any
             local col = if n == 5 then c.over else c.lanes[n]
             L.put("head", 34, 22 * u, 190 * u, if n == 5 then "Now the overdrive" else string.format("Lane %d of 4, from the left", n), col, a)
             L.put("body", 17, 22 * u, 228 * u, if q.pad then "Press the button you want for it." else "Press the key you want for it.", LIGHT, a)
-            lanes(22 * u, 270 * u, 52 * u, q.pad, q.list, a)
+            lanes(22 * u, 270 * u, 52 * u, q.pad, q.list, a, c.lanes)
             L.put("body", 13.5, 22 * u, 374 * u, if q.pad then "D-pad down stays free, because it opens the pause menu. Delete or a short wait cancels."
                 else "Keys the game needs during a song are left out. Delete cancels.", GREY, a)
             return
         end
         local info = set.info()
-        menu(22 * u, 100 * u, math.min(684 * u, w * 0.534), NAMES, a, function(i: number, on: boolean, right: number, cy: number)
-            local row = ROWS[i]
+        local rows, names = if info.pad.guitar then GUITAR_ROWS else ROWS, {}
+        for i, r in ipairs(rows) do
+            names[i] = NAMES[r]
+        end
+        menu(22 * u, 100 * u, math.min(684 * u, w * 0.534), names, a, function(i: number, on: boolean, right: number, cy: number)
+            local row = rows[i]
             if row == "done" or string.sub(row, 1, 3) == "own" then
                 return
             end
@@ -202,19 +210,21 @@ function Screens.new(c: any): any
             right -= L.put("body", 17, right, cy, "<   >", col, a, 2) + 14 * u
             if row == "pad" or row == "keys" then
                 L.put("body", 17, right, cy, info[row].name, col, a, 2)
+            elseif row == "strum" then
+                L.put("body", 17, right, cy, if info.strum then "On" else "Off", col, a, 2)
             else
                 right -= L.put("body", 13.5, right, cy, "/ 10", if on then INK else GREY, a, 2) + 7 * u
                 L.put("body", 17, right, cy, if info[row] == 0 then "Off" else tostring(info[row]), col, a, 2)
             end
         end)
-        local row = ROWS[M.at]
-        L.put("head", 20, cx, 118 * u, NAMES[M.at], LIGHT, a)
+        local row = rows[M.at]
+        L.put("head", 20, cx, 118 * u, NAMES[row], LIGHT, a)
         L.line(cx, 138 * u, cw, 2 * a)
-        for i, l in ipairs(L.wrap("body", 17, ABOUT[row], cw)) do
+        for i, l in ipairs(L.wrap("body", 17, ABOUT[if row == "pad" and info.pad.guitar then "guitar" else row], cw)) do
             L.put("body", 17, cx, (138 + 25 * i) * u, l, LIGHT, a)
         end
-        if row == "pad" or row == "own_pad" or row == "keys" or row == "own_keys" then
-            local pad = row == "pad" or row == "own_pad"
+        if row == "pad" or row == "own_pad" or row == "strum" or row == "keys" or row == "own_keys" then
+            local pad = row == "pad" or row == "own_pad" or row == "strum"
             lanes(cx, 222 * u, 46 * u, pad, info[if pad then "pad" else "keys"].list, a)
         end
         local list = { { "Back", P.button("back") } }

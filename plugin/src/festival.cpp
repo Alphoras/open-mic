@@ -248,8 +248,8 @@ void send_state(const char* kind, bool bands = false)
         double pos = 0.0;
         const bool in_song = g_audio->song_time_at(e.t, pos);
         char b[160];
-        std::snprintf(b, sizeof(b), "%s{\"lane\":%d,\"down\":%s,\"src\":\"%c\",\"age_ms\":%.2f", first ? "" : ",", e.lane,
-                      e.down ? "true" : "false", e.source, (now - e.t) * 1000.0);
+        std::snprintf(b, sizeof(b), "%s{\"lane\":%d,\"down\":%s,\"frets\":%d,\"src\":\"%c\",\"age_ms\":%.2f", first ? "" : ",", e.lane,
+                      e.down ? "true" : "false", e.frets, e.source, (now - e.t) * 1000.0);
         out += b;
         if (in_song) {
             std::snprintf(b, sizeof(b), ",\"t\":%.6f", pos);
@@ -385,6 +385,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_radio = new festival::RadioSongs();
     g_radio->say = [](bool warn, const std::string& s) { log(warn ? VISE_LOG_WARN : VISE_LOG_INFO, s); };
     g_duck->say = [](const std::string& s) { log(VISE_LOG_INFO, s); };
+    g_input->say = [](const std::string& s) { log(VISE_LOG_INFO, s); };
     g_input->each_ms = [](double t) {
         double pos = 0.0;
         const double after = t - g_input->menu_at() < 1.5 ? kHoldInMenu : kHoldAfter;
@@ -417,6 +418,11 @@ extern "C" __declspec(dllexport) void festival_test_press(int lane, int down)
 {
     if (g_input)
         g_input->inject(lane, down != 0);
+}
+extern "C" __declspec(dllexport) void festival_test_pad(unsigned buttons)
+{
+    if (g_input)
+        g_input->inject_pad(buttons);
 }
 extern "C" __declspec(dllexport) double festival_test_song_time()
 {

@@ -26,7 +26,9 @@ local LAYOUTS = {
         labels = { "D-PAD", "L1", "R1", "O", "L2 or R2" } },
     { name = "D-pad left and right, Square, Circle", pads = { "DPAD_LEFT", "DPAD_RIGHT", "SQUARE", "CIRCLE", "L1|R1|L2|R2" },
         labels = { "LEFT", "RIGHT", "SQ", "O", "L1 or R1" } },
-}
+    -- Guitars that Windows shows as an Xbox controller: green is A, red B, yellow Y, blue X, orange LB; the strum bar is the D-pad
+    { name = "Guitar", say = "Guitar (experimental)", guitar = true, pads = { "CROSS", "CIRCLE", "TRIANGLE", "SQUARE", "L1" }, labels = { "GREEN", "RED", "YELLOW", "BLUE", "ORANGE" } },
+} :: { any }
 -- D F J K is what most rhythm games use
 local KEY_SETS = {
     { name = "D F J K", keys = { "D", "F", "J", "K", "SPACE" } },
@@ -48,13 +50,21 @@ do -- the ones you chose yourself come last
         for i, n in ipairs(pads) do
             said[i] = SAY[n] or n
         end
-        table.insert(LAYOUTS, { name = "Your own", pads = pads, labels = said, own = true } :: any)
+        table.insert(LAYOUTS, { name = "Custom", pads = pads, labels = said, own = true } :: any)
     end
     if keys then
-        table.insert(KEY_SETS, { name = "Your own", keys = keys, own = true } :: any)
+        table.insert(KEY_SETS, { name = "Custom", keys = keys, own = true } :: any)
     end
 end
-local layout = math.clamp(tonumber(vise.storage.get("buttons")) or 1, 1, #LAYOUTS)
+-- Kept by name: a number would mean another layout as soon as one is added. 1.0.0 kept a number, and there the fourth was your own.
+local layout = tonumber(vise.storage.get("buttons")) or 1
+if layout > 3 then
+    layout = if LAYOUTS[#LAYOUTS].own then #LAYOUTS else 1
+end
+layout = math.max(1, layout)
+for i, l in ipairs(LAYOUTS) do
+    layout = if l.name == vise.storage.get("buttons_name") then i else layout
+end
 local key_set = math.clamp(tonumber(vise.storage.get("key_set")) or 1, 1, #KEY_SETS)
 local LANE_RGB = { { 0.20, 0.85, 1.00 }, { 1.00, 0.35, 0.75 }, { 1.00, 0.80, 0.20 }, { 0.45, 1.00, 0.45 } }
 local MULT_RGB = { { 0.75, 0.75, 0.85 }, { 0.30, 0.85, 1.00 }, { 1.00, 0.45, 0.85 }, { 1.00, 0.75, 0.20 } }
@@ -138,6 +148,14 @@ local function label(lane: number): string -- what a lane is called on what you 
     return if engine.state and engine.state.pad == "xinput" then XBOX[name] or name else name
 end
 local real = { kept = {} :: { any }, near = nil :: any, at = 1, go = false, since = 0.0, left = 0 }
+real.strum = vise.storage.get("strumming") ~= false -- on a guitar: the strum bar plays the frets, or they play by themselves
+real.FRET_RGB = { { 0.25, 0.95, 0.35 }, { 1.00, 0.28, 0.28 }, { 1.00, 0.86, 0.20 }, { 0.28, 0.58, 1.00 } }
+function real.lane_rgb(pad: boolean): { { number } } -- the frets' own colours on a guitar
+    return if pad and LAYOUTS[layout].guitar then real.FRET_RGB else LANE_RGB
+end
+function real.break_button(): string -- strumming is D-pad down, so a guitar has its menu on Back
+    return if LAYOUTS[layout].guitar then "SHARE" else "DPAD_DOWN"
+end
 local stop_asked = false
 local wanted: string? = nil
 
@@ -207,6 +225,10 @@ function real.bind()
     for i = 1, 5 do -- the fifth is the overdrive
         local k = KEY_SETS[key_set].keys[i]
         send({ cmd = "bind", lane = i, vk = KEY_CODE[k] or string.byte(k), pad = LAYOUTS[layout].pads[i] })
+    end
+    local guitar = LAYOUTS[layout].guitar == true
+    for i, button in ipairs({ "DPAD_UP", "DPAD_DOWN", "TILT" }) do -- 6 and 7 are the strum bar, 8 starts the overdrive too
+        send({ cmd = "bind", lane = 5 + i, vk = 0, pad = if guitar and (i == 3 or real.strum) then button else "" })
     end
 end
 -- The crowd's own sound, from festival.asi: `level` is how excited they are, 0 to 1
@@ -1706,7 +1728,7 @@ local function tap_round(by_eye: boolean): (number?, number)
             break
         end
         for _, e in ipairs(engine.events) do
-            if e.down and e.t and e.t > TRACK.first_beat + 3.5 * BEAT then -- four beats to find the pulse
+            if e.down and e.lane <= 5 and e.t and e.t > TRACK.first_beat + 3.5 * BEAT then -- four beats to find the pulse
                 local beats = (e.t - TRACK.first_beat) / BEAT
                 table.insert(taps, (beats - math.floor(beats + 0.5)) * BEAT * 1000)
                 timing.taps = #taps
@@ -1855,7 +1877,8 @@ local function stars_of(score: number): number
     return n
 end
 
-local function press(lane: number, t: number)
+-- `only`: this note and no other. `exact`: played on its moment by us, so it says nothing about the player's timing
+local function press(lane: number, t: number, only: number?, exact: boolean?)
     local g = game
     g.flash[lane] = clock()
     local best, gap = nil :: number?, 9.0
@@ -1868,16 +1891,21 @@ local function press(lane: number, t: number)
             best, gap = i, math.abs(n[1] - t)
         end
     end
+    if only then
+        best, gap = only, math.abs(TRACK.notes[only][1] - t)
+    end
     for _, w in ipairs(WINDOWS) do
         if best and gap <= (w[1] :: number) then
             local n = TRACK.notes[best]
             g.done[best] = "hit"
             local off = (t - n[1]) * 1000
-            table.insert(g.errors, off)
-            real.meters.mark(g, off)
             g.off = off
             -- Someone who is always early or late by the same bit is on time: follow it, quickly at first
-            offsets.input = math.clamp(offsets.input + off * math.max(0.03, 1 / (8 + #g.errors)), -120, 150)
+            if not exact then
+                table.insert(g.errors, off)
+                real.meters.mark(g, off)
+                offsets.input = math.clamp(offsets.input + off * math.max(0.03, 1 / (8 + #g.errors)), -120, 150)
+            end
             local before = mult_of(g.streak)
             g.streak += 1
             g.best = math.max(g.best, g.streak)
@@ -1956,6 +1984,22 @@ local function miss(i: number)
         g.quiet = true
         send({ cmd = "volume", v = VOLUME_MISSED })
     end
+end
+
+-- A strum at nothing, or with the wrong frets: the streak is gone, as on a missed note, but it is not counted as one
+function real.slip(t: number)
+    local g = game
+    g.slips = (g.slips or 0) + 1
+    if g.streak == 0 then
+        return
+    end
+    if mult_of(g.streak) > 1 then
+        g.stumble = mult_of(g.streak) >= 3
+        g.broke_at = clock()
+    end
+    g.streak = 0
+    g.mood = math.max(0, g.mood - 0.06)
+    g.word, g.word_at = "WRONG STRUM", clock()
 end
 
 -- ---------------------------------------------------------------------------
@@ -2095,8 +2139,8 @@ local function play_song()
     for _ in pairs(PHRASES) do
         phrases += 1
     end
-    say(string.format("song: %s%s, %s, %.1f beats a minute, %d notes, %d phrases; controller %s, layout %d", TRACK.where, TRACK.title, LEVEL.name, TRACK.bpm, #TRACK.notes,
-        phrases, tostring(engine.state.pad), layout))
+    say(string.format("song: %s%s, %s, %.1f beats a minute, %d notes, %d phrases; controller %s, layout %d%s", TRACK.where, TRACK.title, LEVEL.name, TRACK.bpm, #TRACK.notes,
+        phrases, tostring(engine.state.pad), layout, if LAYOUTS[layout].guitar and real.strum then " with strumming" else ""))
     ui.pad = engine.state.pad ~= "none" and real.page.pad ~= false -- what you chose the song with
     show_now = new_show()
     perf.moves, perf.pictures, perf.tick_gaps, perf.tick_ms, perf.draw_ms = {}, 0, {}, 0, 0
@@ -2124,8 +2168,20 @@ local function play_song()
     chatter = 0
     watch_pause()
     local turn_at, started = clock(), clock()
+    local guitar = if LAYOUTS[layout].guitar and real.strum then require("festival_guitar").new({
+        notes = TRACK.notes, beat = BEAT, window = WINDOWS[#WINDOWS][1], game = real.game, slip = real.slip,
+        hit = function(i: number, t: number, exact: boolean?)
+            press(TRACK.notes[i][2], t, i, exact)
+        end,
+        let_go = function(lane: number, t: number)
+            pay_hold(lane, t, true)
+        end,
+    }) else nil
     -- On after a pause, from `back` seconds before
     local function pick_up(at: number, back: number)
+        if guitar then
+            guitar.reset()
+        end
         g.holding, g.held, g.clock_at = {}, { false, false, false, false }, nil
         g.ready_until = if back > 0 then at else -9.0
         show_now.bar, show_now.shot_bar = -99, -99
@@ -2157,9 +2213,9 @@ local function play_song()
             pick_up(at, 2)
             continue
         end
-        -- Our own menu: D-pad down or Delete, held for a moment. Not Backspace: that also opens the menu of Tequila's MFG
+        -- Our own menu: D-pad down (Back on a guitar) or Delete, held for a moment. Not Backspace: that also opens the menu of Tequila's MFG
         -- Unlocker, which then takes the arrow keys and Enter as well and changes its settings.
-        if vise.input.pad_is_down("DPAD_DOWN") or vise.input.is_down("DELETE") or real.want_break then
+        if vise.input.pad_is_down(real.break_button()) or vise.input.is_down("DELETE") or real.want_break then
             menu_since = menu_since or t0
         else
             menu_since = nil
@@ -2220,8 +2276,27 @@ local function play_song()
                 continue
             end
             ui.pad = e.src ~= "k"
-            if e.lane == 5 and e.down then
+            if (e.lane == 5 or e.lane == 8) and e.down then
                 start_over()
+            elseif guitar and e.src ~= "k" and e.lane <= 7 then -- strummed: the chart says what it plays
+                local down, t = {}, e.t and e.t - offsets.input / 1000
+                for lane = 1, 4 do
+                    down[lane] = bit32.btest(e.frets or 0, bit32.lshift(1, lane - 1))
+                    if e.lane > 5 and e.down and down[lane] then
+                        g.flash[lane] = clock()
+                    end
+                end
+                if e.lane <= 4 then
+                    g.held[e.lane] = e.down
+                    if t and not e.down then
+                        pay_hold(e.lane, t, true)
+                    end
+                    if t then
+                        guitar.fret(t, down)
+                    end
+                elseif e.lane > 5 and e.down and t then
+                    guitar.strum(t, down)
+                end
             elseif e.lane <= 4 then
                 g.held[e.lane] = e.down
                 if e.t then
@@ -2246,6 +2321,9 @@ local function play_song()
                 end
             end
             start_over()
+        end
+        if guitar and not watching then
+            guitar.tick(now - offsets.input / 1000)
         end
         run_over(now)
         for lane = 1, 4 do
@@ -2355,6 +2433,9 @@ local function play_song()
         results.stars, hits, #TRACK.notes, g.best))
     say(string.format("perfect %d, great %d, good %d, missed %d; %d overdrives; hits %+.0f ms from the beat, spread %.0f ms", g.counts.PERFECT,
         g.counts.GREAT, g.counts.GOOD, g.counts.MISS, g.overs, late, late_spread))
+    if g.slips or (LAYOUTS[layout].guitar and real.strum) then
+        say(string.format("guitar: %d wrong strums", g.slips or 0))
+    end
     local step, uneven = stats(perf.moves)
     local tick = stats(perf.tick_gaps)
     say(string.format("game frame %.1f ms, %.1f pictures each, notes move %.1f ms a picture, uneven by %.1f", tick,
@@ -2508,7 +2589,7 @@ local function open_menu()
         local jump = (if any("E", "R1") then 1 else 0) - (if any("Q", "L1") then 1 else 0)
         if any("TAB", "SQUARE") then
             layout = layout % #LAYOUTS + 1
-            vise.storage.set("buttons", layout)
+            vise.storage.set("buttons_name", LAYOUTS[layout].name)
         end
         local group = GROUPS[menu.group]
         if any("ENTER", "CROSS") then
@@ -3093,6 +3174,9 @@ real.page = require("festival_song_page").new({
     end,
 })
 function real.screen_buttons(pad: boolean): { string }
+    if LAYOUTS[layout].guitar then
+        return { "G", "R", "Y", "B", "O" }
+    end
     local out = {}
     for i, one in ipairs(LAYOUTS[layout].pads) do
         out[i] = string.match(one, "^[^|]+") :: string
@@ -3100,7 +3184,7 @@ function real.screen_buttons(pad: boolean): { string }
     return out
 end
 real.screens = require("festival_screens").new({
-    rect = vise.ui.draw_rect, image = vise.ui.draw_image, page = real.page, lanes = LANE_RGB, over = OVER_RGB,
+    rect = vise.ui.draw_rect, image = vise.ui.draw_image, page = real.page, lanes = LANE_RGB, over = OVER_RGB, colours = real.lane_rgb,
     text = function(...) real.text(...) end,
     plain = function(...) real.plain(...) end,
     now = function() -- for the menu in the middle of a song
@@ -3125,13 +3209,17 @@ real.screens = require("festival_screens").new({
     end,
     set = {
         info = function()
-            return { crowd = real.loud, music = real.music, pad = { name = LAYOUTS[layout].name, list = real.screen_buttons(true) },
+            return { crowd = real.loud, music = real.music, pad = { name = LAYOUTS[layout].say or LAYOUTS[layout].name, list = real.screen_buttons(true),
+                    guitar = LAYOUTS[layout].guitar == true }, strum = real.strum,
                 keys = { name = KEY_SETS[key_set].name, list = KEY_SETS[key_set].keys }, speed = real.speed }
         end,
         change = function(row: string, by: number)
             if row == "pad" then
                 layout = (layout - 1 + by) % #LAYOUTS + 1
-                vise.storage.set("buttons", layout)
+                vise.storage.set("buttons_name", LAYOUTS[layout].name)
+            elseif row == "strum" then
+                real.strum = not real.strum
+                vise.storage.set("strumming", real.strum)
             elseif row == "keys" then
                 key_set = (key_set - 1 + by) % #KEY_SETS + 1
                 vise.storage.set("key_set", key_set)
@@ -3162,12 +3250,12 @@ real.screens = require("festival_screens").new({
                 for i, n in ipairs(list) do
                     said[i] = SAY[n] or n
                 end
-                sets[at] = { name = "Your own", pads = list, labels = said, own = true }
+                sets[at] = { name = "Custom", pads = list, labels = said, own = true }
                 layout = at
                 vise.storage.set("own_pads", table.concat(list, ","))
-                vise.storage.set("buttons", at)
+                vise.storage.set("buttons_name", sets[at].name)
             else
-                sets[at] = { name = "Your own", keys = list, own = true }
+                sets[at] = { name = "Custom", keys = list, own = true }
                 key_set = at
                 vise.storage.set("own_keys", table.concat(list, ","))
                 vise.storage.set("key_set", at)
@@ -3728,13 +3816,14 @@ local function draw_highway(w: number, h: number, now: number)
     end
 
     local lane_w = half * 2 / 4
+    local colours = real.lane_rgb(ui.pad)
     local function lane_x(l: number, s: number): number
         return cx + (l - 2.5) * lane_w * s
     end
 
     -- strike line
     for l = 1, 4 do
-        local c = LANE_RGB[l]
+        local c = colours[l]
         local lit = math.max(if g.holding[l] then 1 elseif g.held[l] then 0.6 else 0, 1 - (t - g.flash[l]) * 5)
         local gw, gh = lane_w * 0.84, h * 0.030
         local x = lane_x(l, 1)
@@ -3754,7 +3843,7 @@ local function draw_highway(w: number, h: number, now: number)
     for i = last, g.first, -1 do
         local n = TRACK.notes[i]
         local what = g.done[i]
-        local c = LANE_RGB[n[2]]
+        local c = colours[n[2]]
         local d = (n[1] - now) / LOOKAHEAD
         if n[3] > 0 and n[1] + n[3] > now then -- the tail of a hold note
             local a, b = math.max(0, d), math.min(1, (n[1] + n[3] - now) / LOOKAHEAD)
@@ -3802,7 +3891,7 @@ local function draw_highway(w: number, h: number, now: number)
 
     -- a burst where a note was hit, and a glow while one is held
     for l = 1, 4 do
-        local c = LANE_RGB[l]
+        local c = colours[l]
         local age = (t - g.burst[l]) / 0.28
         local x = lane_x(l, 1)
         if age < 1 then
@@ -3822,7 +3911,7 @@ local function draw_highway(w: number, h: number, now: number)
     -- what the last press was worth
     local age = t - g.word_at
     if age < 0.5 then
-        local c = if g.word == "MISS" then RED elseif g.word == "PERFECT" then GOLD else WHITE
+        local c = if g.word == "MISS" or g.word == "WRONG STRUM" then RED elseif g.word == "PERFECT" then GOLD else WHITE
         -- over the far end of the road, where no note is ever under it
         text(cx, top - h * 0.066 - age * h * 0.012, g.word, h * 0.034, c, math.min(1, 2 - age * 4), 2, 1)
         if g.word == "GREAT" or g.word == "GOOD" then
@@ -4102,7 +4191,7 @@ local function draw_hud()
         elseif now and now < TRACK.first_beat + 6 then
             text(w * 0.5, h * 0.86, TRACK.title, h * 0.034, WHITE, math.clamp(TRACK.first_beat + 6 - now, 0, 1), 2, 1)
         end
-        real.screens.draw_exit(w, h, ui.pad, real.exit_share or 0)
+        real.screens.draw_exit(w, h, ui.pad, real.exit_share or 0, real.break_button())
         perf.draw_ms += (clock() - t0) * 1000
     elseif ui.mode == "results" and (busy or t0 < ui.note_until) then
         draw_results(w, h)

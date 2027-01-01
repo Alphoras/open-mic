@@ -51,6 +51,20 @@ pwsh install.ps1 -Bin "<the folder that has vise_core.dll>"
 | Overdrive | Cross, Circle, Square or Triangle | Space |
 | Pause or leave | hold D-pad down | hold Delete |
 
+### Guitar controllers (experimental)
+
+For guitars that Windows shows as an Xbox controller. Nobody has tried it with a real guitar yet, so tell us which one you have and
+what works. Choose **Guitar** under **Settings** > **Controller buttons**.
+
+- Green, red, yellow and blue are the lanes. Orange, or tilting the guitar up, starts the overdrive. Hold **Back** for the menu.
+- Hold the frets and strum. Very quick notes on another fret need no strum if you hit the note before. A strum with the wrong
+  frets, or with no note there, ends your streak.
+- With **Strumming** off you only press the frets.
+
+Use a mouse or a normal controller to get to the song page.
+
+### Settings
+
 Other layouts, your own buttons, note speed and both volumes are under **Settings** on the song page.
 
 Glowing notes charge the overdrive. From half full you can start it: it doubles your points.

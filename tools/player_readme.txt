@@ -42,6 +42,25 @@ The mod learns your timing: if the first song feels a little early or late, play
 
 You cannot start a song while the police are after you, or on a mission.
 
+GUITAR CONTROLLERS (EXPERIMENTAL)
+
+Nobody has tried this with a real guitar yet. It is meant for guitars that Windows shows as an Xbox controller.
+
+1. Use a mouse or a normal controller to go to a stage and open the song page.
+2. Open Settings and set Controller buttons to "Guitar (experimental)". A "Strumming" row then appears below it.
+
+Lanes         green, red, yellow, blue
+Overdrive     orange, or tilt the guitar up
+Menus         strum to move, green to select, red to go back
+Pause, leave  hold Back
+
+Strumming is on at first: hold the frets and strum. Very quick notes on another fret do not need a strum if you hit the note
+before. A strum with the wrong frets, or with no note there, ends your streak. With Strumming off you only press the frets.
+Whammy does nothing yet.
+
+If you try it, please tell me: which guitar and adapter you have, whether all five frets, the strum bar and the tilt work, and whether
+Back opens the menu. Also send me the lines with "guitar:" in them from vise.log.
+
 
 SONGS
 
