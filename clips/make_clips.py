@@ -156,10 +156,11 @@ class Pose:
             g = c4[f]; fan = rot(side, spread * (1.5 - f) * k)
             for j, deg in enumerate((0, 62, 125, 165)): self.R[i + 4 + f * 4 + j] = H @ fan @ rot(CURL[s], deg * g)
 
-    def flex(self, s, f, a, b):
-        """One finger: the knuckle bent by a, the two joints after it by b each (0.7 b at the last)."""
-        i = SIDE[s] + 3; H = self.R[i]
-        for j, deg in enumerate((0, a, a + b, a + 1.7 * b)): self.R[i + f * 4 + j] = H @ rot(CURL[s], deg)
+    def flex(self, s, f, a, b, aside=0, under=0):
+        """One finger: the knuckle bent by a, the two joints after it by b each (0.7 b at the last). `aside`: towards the thumb or away from it.
+        `under`: how far it closes in under the palm, towards the root of the thumb, instead of straight back."""
+        i = SIDE[s] + 3; H = self.R[i]; T = rot(PALM_OUT[s], aside) if aside else np.eye(3); axis = rot(np.cross(CURL[s], PALM_OUT[s]), under) @ CURL[s] if under else CURL[s]
+        for j, deg in enumerate((0, a, a + b, a + 1.7 * b)): self.R[i + f * 4 + j] = H @ rot(axis, deg) @ (T if j else np.eye(3))       # first together, then bent: a spread finger that bends goes on leaning out
 
     def joints(self, s):
         """Where the finger joints are, and the tips. In the rest pose the fingers follow the hand."""
@@ -559,10 +560,10 @@ def player(sk, who, inst, mood, i):
 
 # ---- sitting at the kit. The kit's own frame is the player's: its front faces -y. ----
 # The right hand keeps time on the big tom at the right, the left plays the snare: neither arm crosses the body.
-KIT = dict(snare=(.375, .085, .715), ride=(-.575, .065, 1.000), tom=(-.43, .13, .665))
+KIT = dict(snare=(.345, .130, .715), ride=(-.520, .110, 1.000), tom=(-.395, .175, .665))
 SEAT = dict(at=(.03, .82), stool=.456)
 STICK = .29     # from the fist to the tip
-BACK = {'R': (.12, 1), 'L': (.15, 1)}     # which way each stick comes from
+BACK = {'snare': .38, 'tom': -.1, 'ride': -.1}     # which way the stick comes from, for each drum: a little from outside, so the two make a V
 
 
 def beats(mood, n):
@@ -583,30 +584,58 @@ def beats(mood, n):
     return R, L, kick
 
 
-ELBOWS = 45
-CROSS, INWARD, BUTT = 27, 16, .116      # the stick's angle across the palm, how far the palms look towards each other, how much stick is behind the fist
-IN_HAND = {'male': (.028, .028), 'female': (.028, .028)}        # where the stick passes under the first finger's root: how far along the finger, how far below it
+ELBOWS = 20
+HINT = (.6, .4, -1)     # the elbows hang a little away from the body, and the hand goes on straight from the forearm
+INWARD, BUTT = 5, .116      # how far the palms look towards each other, how much stick is behind the pinch
+STICK_HOLDS = [(c, t, l, z, a) for c in (26, 29) for t in (4, 8, 12, 16) for l in (.016, .021, .026) for z in (.022, .029, .036) for a in (.035, .045, .055)]      # the stick against the fingers' way, lower in front, towards the thumb, below the knuckle
+CLOSED, UNDER = (2, 0, -2, -5), (0, 3, 9, 16)      # how the four fingers fan out, and how far each closes in under the palm
+CROSSED = .0012      # what a degree between the hand and the stick costs: the hand should point along it
+THICK = np.repeat((.0172, .0162, .0154), 5)      # half the stick and half a finger, joint by joint: nearer than this it goes through the skin
+LOOSE_GRIP = ((28, 66), (48, 76), (56, 78), (60, 76))      # a hand closed round something thin without squeezing it
+HINGE = lambda sk, s: -unit(hand_rest(sk, s) @ sk['SKEL_%s_Finger01' % s][:, 2])      # the only way a thumb's two outer joints bend
+def thumb_turns(h, x, t): out, over, roll, one, two = t; w = np.cross(h, x); T = rot(h, over) @ rot(w, out) @ rot(x, roll); return T, T @ rot(h, one), T @ rot(h, one + two)
 def round_stick(sk, s):
-    """A hand closed round a stick, worked out once: the stick crosses the palm from the heel of the hand and leaves between thumb and first finger.
-    Gives the wrist and the hand's axes in the stick's frame (along it, up, sideways), and how far each finger bends."""
+    """A hand round a stick as drummers hold it, worked out once. The stick comes out between the thumb and the first finger: that finger hooks over it from outside, the
+    pad of the thumb presses from inside, the other three lie round it from below, and its back end runs along the palm to the heel of the hand.
+    Touching is not enough: each finger has to be on its own side of the stick, with its inner side to it.
+    Gives the wrist and the hand's axes in the stick's frame (-y along it, z up), how far each finger bends, and the thumb."""
     key = (id(sk), s, 'stick')
-    if key not in _chord:
-        k = 1 if s == 'L' else -1; d, u = -Y, Z; pn = rot(d, INWARD * k) @ -u; pn = pn if pn[0] * k <= 0 else rot(d, -INWARD * k) @ -u; fd = max((rot(pn, a) @ d for a in (CROSS, -CROSS)), key=lambda v: v[0] * k); thumb = unit(d - fd * (d @ fd))
-        q = Pose(sk); i = SIDE[s] + 3; q.R[i] = frame(fd, pn) @ frame(REST[i], PALM_OUT[s]).T; q.P = {s + '_Hand': np.zeros(3)}
-        for f in range(4): q.flex(s, f + 1, 0, 0)
-        q.joints(s); knuckle = q.P[s + '_Finger11']; ahead, below = IN_HAND['female' if sk is SK['female'] else 'male']; hold = knuckle + fd * ahead + pn * below       # the point of the stick under the first finger's root
-        off = lambda v: np.linalg.norm(np.cross(v - hold, d)); bends = []
-        for f in range(1, 5):
-            best = None
-            for a in (range(28, 65, 4) if f == 1 else range(0, 96, 4)):       # the first finger bends evenly, as it does on a real stick
-                for c in (range(35, 76, 5) if f == 1 else range(10, 101, 5)):
-                    q.flex(s, f, a, c); q.joints(s); J = [q.P['%s_Finger%d%d' % (s, f, j)] for j in (1, 2, 3)] + [q.P['%s_Tip%d' % (s, f)]]; cost = 0
-                    for n, (v, w) in enumerate(zip(J, J[1:])):
-                        for t in (.15, .5, .85): r = off(v + (w - v) * t); cost += 6 * max(0, .0160 - r) + (max(0, r - .0175) * (1, 1, .8)[n])
-                    if best is None or cost < best[0]: best = (cost, a, c)
-            bends.append(best[1:]); q.worst = getattr(q, 'worst', []) + [round(best[0] * 1000, 1)]; q.flex(s, f, *best[1:])
-        _cost[key] = q.worst; q.joints(s); _chord[key] = (-hold, fd, pn, bends, hold + d * .030 + thumb * .011 + u * .006 - hold)
-    return _chord[key]
+    if key in _chord: return _chord[key]
+    k = 1 if s == 'L' else -1; q = Pose(sk); i = SIDE[s] + 3; q.R[i] = np.eye(3); q.P = {s + '_Hand': np.zeros(3)}; F = []
+    for f in range(4): q.flex(s, f + 1, 0, 0)
+    q.joints(s); pn = unit(PALM_OUT[s]); fd = q.P[s + '_Finger21'] - q.P[s + '_Finger20']; fd = unit(fd - pn * (fd @ pn)); lat = np.cross(pn, fd); lat *= np.sign(lat @ (q.P[s + '_Finger11'] - q.P[s + '_Finger41'])); knuckle = q.P[s + '_Finger11']
+    T = np.array([.1, .3, .5, .7, .9]); way = lambda f: q.P['%s_Finger%d2' % (s, f)] - q.P['%s_Finger%d1' % (s, f)]; fan = [np.degrees(np.arctan2(way(f) @ lat, way(f) @ fd)) for f in (1, 2, 3, 4)]
+    turn = np.sign((rot(pn, 10) @ fd) @ lat); close = [round(float(-turn * (v - fan[1] - w)), 1) for v, w in zip(fan, CLOSED)]        # at rest the fingers are spread: a closed hand holds them together
+    def tip(v): q.flex(s, 4, 60, 70, 0, v); q.joints(s); return q.P[s + '_Tip4'] @ lat
+    way_in = 1 if tip(10) > tip(-10) else -1; under = [way_in * v for v in UNDER]
+    for f in range(1, 5):       # every way each finger can bend: points along it, and which way its inner side looks there
+        rows = []
+        for a in range(12, 82, 5):
+            for c in range(36, 101, 5):
+                q.flex(s, f, a, c, close[f - 1], under[f - 1]); q.joints(s); J = [q.P['%s_Finger%d%d' % (s, f, j)] for j in (1, 2, 3)] + [q.P['%s_Tip%d' % (s, f)]]
+                rows.append((a, c, np.concatenate([v + (w - v) * T[:, None] for v, w in zip(J, J[1:])]), np.repeat([q.R[i + f * 4 + j] @ pn for j in (1, 2, 3)], 5, 0)))
+        F.append((np.array([r[:2] for r in rows]), np.array([r[2] for r in rows]), np.array([r[3] for r in rows])))
+    h = HINGE(sk, s); b = lambda j: hand_rest(sk, s) @ (q.b('%s_Finger0%d' % (s, j)) - q.b(s + '_Hand')); x = unit(b(1) - b(0)); rows = []
+    for t in [(o * k, v, r * k, m, n) for o in (-36, -24, -12, 0, 12, 24) for v in (-10, 5, 20, 32) for r in (-15, 0, 15, 30) for m in (0, 12, 24) for n in (0, 15, 30, 45)]:
+        R = thumb_turns(h, x, t); J = [b(0)]; J += [J[0] + R[0] @ (b(1) - b(0))]; J += [J[1] + R[1] @ (b(2) - b(1))]; J += [J[2] + R[2] @ unit(b(2) - b(1)) * .026]
+        rows.append((t, np.concatenate([v + (w - v) * T[:, None] for v, w in zip(J, J[1:])]), R[2] @ np.cross(h, x)))
+    TH = np.array([r[0] for r in rows], float), np.array([r[1] for r in rows]), np.array([r[2] for r in rows]); best = None
+    for cross, tilt, side, low, ahead in STICK_HOLDS:
+        d = unit((fd * np.cos(np.radians(cross)) + lat * np.sin(np.radians(cross))) * np.cos(np.radians(tilt)) + pn * np.sin(np.radians(tilt))); hold = knuckle + fd * ahead + lat * side + pn * low
+        def off(P): w = P - hold; u = w @ d; n = hold + u[..., None] * d - P; r = np.linalg.norm(n, axis=-1); return u, r, n / r[..., None]
+        total = CROSSED * cross; bends = []; note = []; hook = None
+        for f, (A, P, N) in enumerate(F):
+            u, r, n = off(P); inner = (n * N).sum(-1); near = r[:, 5:].min(1)
+            cost = 9 * np.maximum(0, THICK - r).sum(1) + (3, 2, 1.5, 1)[f] * np.maximum(0, near - .0168) + (.0016, .00045, .00045, .0007)[f] * np.abs(A - LOOSE_GRIP[f]).sum(1)
+            cost += .012 * np.maximum(0, .1 - inner[:, :5]).mean(1) + (.25 * np.maximum(0, .5 - (n[:, 5:10] @ lat)).max(1) if f == 0 else .02 * np.maximum(0, .2 - inner[:, 5:]).mean(1))
+            m = int(cost.argmin()); bends.append(tuple(int(v) for v in A[m]) + (close[f], under[f])); total += cost[m]; note.append((round(near[m] * 1000, 1), round(r[m].min() * 1000, 1)))
+            if f == 0: note[0] += ('stick on the thumb side of it %.2f' % (n[m, 5:10] @ lat).min(),); j = 5 + int(r[m, 5:].argmin()); hook = u[m, j], -n[m, j], P[m]
+        A, P, N = TH; u, r, n = off(P); near = r[:, 11:].min(1); inner = (n[:, 11:] * N[:, None]).sum(-1).mean(1); clash = np.linalg.norm(P[:, 5:, None] - hook[2][None, None], axis=-1).min((1, 2))
+        cost = 9 * np.maximum(0, .0174 - r).sum(1) + 4 * np.maximum(0, near - .018) + .02 * np.maximum(0, .8 - inner) + .012 * np.maximum(0, .6 + (n[:, 11:] @ lat).mean(1)) + .35 * np.abs(u[:, 13] - hook[0] - .008) + 6 * np.maximum(0, .017 - clash) + .00006 * np.abs(A).sum(1)
+        m = int(cost.argmin()); total += 1.5 * cost[m]; note.append((round(near[m] * 1000, 1), round(r[m].min() * 1000, 1), 'pad %.2f inside %.2f' % (inner[m], -(n[m, 11:] @ lat).mean()), 'from the first finger %.1f mm, %.1f cm ahead' % (clash[m] * 1000, (u[m, 13] - hook[0]) * 100)))
+        if best is None or total < best[0]: best = (total, d, hold, bends, tuple(A[m]), note, (cross, tilt, side, low, ahead))
+    _, d, hold, bends, thumb, note, which = best; flat = unit(pn - d * (pn @ d)); E = np.stack([d, flat, np.cross(d, flat)], 1); down = min((rot(Y, a) @ -Z for a in (INWARD, -INWARD)), key=lambda v: v[0] * k); S = np.stack([-Y, down, np.cross(-Y, down)], 1) @ E.T
+    _cost[key] = (round(float(best[0]) * 1000, 1), 'spread at rest', [round(float(v)) for v in fan], which, thumb, note); _chord[key] = (-S @ hold, S @ unit(REST[i]), S @ pn, bends, thumb); return _chord[key]        # REST, as `arm` turns the hand by it: with this body's own `fd` the hand came out turned, and the thumb in the stick
 
 
 def drummer(sk, sex, mood, i):
@@ -618,17 +647,18 @@ def drummer(sk, sex, mood, i):
     for s, hits in (('R', R), ('L', Lh)):
         near = max([h for h in hits if h[0] <= b] or [(hits[-1][0] - n,) + hits[-1][1:]]); nx = min([h for h in hits if h[0] > b] or [(hits[0][0] + n,) + hits[0][1:]])
         gap = nx[0] - near[0]; u = (b - near[0]) / gap; fall = min(.45, .32 / gap); high = nx[2]; rise = sm(min(u / max(1 - fall, .01), 1)) if u < 1 - fall else 1 - ((u - 1 + fall) / fall) ** 2
-        w = sm(np.clip(u / (1 - fall * .6), 0, 1)); hands[s] = (K(near[1]) * (1 - w) + K(nx[1]) * w, .02 if still else high * rise)
+        w = sm(np.clip(u / (1 - fall * .6), 0, 1)); hands[s] = (K(near[1]) * (1 - w) + K(nx[1]) * w, .02 if still else high * rise, BACK[near[1]] * (1 - w) + BACK[nx[1]] * w)
     p.beat = b; crash = max(0, 1 - min(abs(b - h[0]) for h in R + [(R[0][0] + n, 'ride')] if h[1] == 'ride') / 1.2) if not still else 0
     chest = rot(Z, -9 * sm(crash)) @ C @ rot(X, 11 + 7 * sm(crash)); head = rot(Z, -20 * sm(crash)) @ H @ rot(X, 12)
     p.trunk(np.array([up[0] * .25, .02, hip + up[2] * .15]) if not still else np.array([0, .02, hip]), rot(X, -3) @ turn_part(C, .15), chest, head); p.floor = foot; p.tips = {}
     for s in 'RL':
-        k = 1 if s == 'L' else -1; on, up = hands[s]; tip = on + Z * (.007 + up); back = BACK[s]
-        flat = unit(np.array([back[0], back[1], 0])); fist = on + flat * STICK * .97 + Z * (.045 + .52 * up); d = unit(tip - fist); tip = fist + d * STICK
-        side = unit(np.cross(d, Z)); S = np.stack([-side, -d, np.cross(side, d)], 1); wr, fd, pn, bends, pad = round_stick(sk, s)      # the stick's own frame: it never moves in the hand
-        p.clear_arm(s, fist + S @ wr, S @ fd, S @ pn, (k * .8, .45, -.7), want=ELBOWS)
+        k = 1 if s == 'L' else -1; on, up, back = hands[s]; tip = on + Z * (.007 + up)
+        flat = unit(np.array([back, 1, 0])); fist = on + flat * STICK * .97 + Z * (.045 + .52 * up); d = unit(tip - fist); tip = fist + d * STICK
+        side = unit(np.cross(d, Z)); S = np.stack([-side, -d, np.cross(side, d)], 1); wr, fd, pn, bends, thumb = round_stick(sk, s)      # the stick's own frame: it never moves in the hand
+        p.clear_arm(s, fist + S @ wr, S @ fd, S @ pn, np.array(HINT) * [k, 1, 1], want=ELBOWS)
+        p.short = max(getattr(p, 'short', 0), np.linalg.norm(p.P[s + '_Hand'] - fist - S @ wr))
         for f in range(4): p.flex(s, f + 1, *bends[f])
-        p.joints(s); p.thumb_to(s, fist + S @ pad, most=55); p.tips[s] = (fist, tip)
+        j = SIDE[s] + 4; A = hand_rest(sk, s); p.R[j:j + 3] = [p.R[j - 1] @ t for t in thumb_turns(HINGE(sk, s), unit(A @ (p.b(s + '_Finger01') - p.b(s + '_Finger00'))), thumb)]; p.joints(s); p.tips[s] = (fist, tip)
     # feet: the right on the kick pedal, the left heel keeping time on the hat's
     near = min(min((b - k) % n, (k - b) % n) for k in kicks); kick = 0 if still else 1 - sm(min(near / .28, 1)); heel = 0 if still else (1 + np.cos(2 * np.pi * b)) / 2
     for s, x, y, pit in (('L', .31, -.41, 4 + 7 * (1 - heel)), ('R', -.07, -.48, 13 - 12 * kick)):

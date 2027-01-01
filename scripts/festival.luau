@@ -494,23 +494,33 @@ local function clip_of(a: Actor, mood: string): string
     end
     return a.body .. "-" .. MOOD_OF[mood]
 end
+-- While VI Emotes fades from one movement into another, a body can jump back to the game's own pose for a picture or two. So nobody is
+-- seen changing: the two of you change while the camera is on the drums, those at the back play one movement through the song,
+-- and everything else changes at once, together with the camera (`real.hard`).
 function real.move(a: Actor, mood: string)
+    local song = mood == "groove" or mood == "hype" or mood == "win"
+    if song and a.playing and real.at_it[a.h] and (a.role == "drums" or a.role == "keys") then
+        return
+    end
+    real.at_it[a.h] = song
     a.playing, a.due, a.next = true, nil, nil
+    local blend = if real.hard then "0.05" else "0.30"
     if a.role == "player" then
-        pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), blend = "0.45" })
+        pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), blend = blend })
     else
         -- "sync" gives everyone a place of their own. Without it they all take the player's, and only the last one moves.
         -- No "sync_clip": the movements are not equally long, so each keeps its own time.
-        pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), sync = "1", fixed_facing = "1", blend = "0.45" })
+        pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), sync = "1", fixed_facing = "1", blend = blend })
     end
 end
 -- `only`: just this role. `new`: just those who do nothing yet.
--- While the song goes on you change on the bar line and the others each a moment later: people do not move as one.
+-- While the song goes on they change a moment after the camera has gone to the drums.
+real.at_it = {} :: { [string]: boolean } -- who is playing a song, by handle
 local function play_all(mood: string, only: string?, new: boolean?)
     for _, a in ipairs(actors) do
         if a.role ~= "cheer" and (not only or a.role == only) and not ((new or a.role == "clap") and a.playing) then
-            if a.playing and a.role ~= "player" and a.role ~= "clap" and (mood == "groove" or mood == "hype") then
-                a.due, a.next = clock() + 0.1 + 0.8 * math.random(), mood
+            if a.playing and not real.hard and real.at_it[a.h] and (mood == "groove" or mood == "hype") then
+                a.due, a.next = clock() + 0.10 + 0.20 * math.random(), mood
             else
                 real.move(a, mood)
             end
@@ -1120,6 +1130,25 @@ local function cut_to_name(name: string)
         end
     end
 end
+-- Everybody changes at once, and the camera with them: to `name`, or to the next one if that is on already
+function real.cut_move(mood: string, name: string)
+    if shot.now and shot.now.name == name and #shots > 1 then
+        cut_to(shot.n % #shots + 1)
+    else
+        cut_to_name(name)
+    end
+    real.hard = true
+    play_all(mood)
+    real.hard = false
+end
+function real.shot_of(name: string): number?
+    for i, s in ipairs(shots) do
+        if s.name == name then
+            return i
+        end
+    end
+    return nil
+end
 local function move_camera() -- every tick
     local s = shot.now
     if s then
@@ -1677,7 +1706,7 @@ local function set_stage(): boolean
         end
     end
     real.now(1, "Here we go")
-    play_all("miss") -- hands on the instruments, waiting for the first bar
+    play_all("groove") -- behind the curtain
     return true
 end
 
@@ -2003,7 +2032,7 @@ function real.slip(t: number)
 end
 
 -- ---------------------------------------------------------------------------
--- How the band plays: changes land on a bar line, a stumble at once
+-- How the band plays: changes land on a bar line, where the camera cuts
 -- ---------------------------------------------------------------------------
 
 local TICK_LATE = 0.014 -- a tick notices a bar line half a game frame late
@@ -2013,7 +2042,7 @@ local STUMBLE_TIME = 1.1
 local SHOT_BARS = { 4, 2, 2, 2 } -- how long a camera stays, by multiplier
 
 local function new_show()
-    return { bar = -99, since = -99, shot_bar = -99, mood = "", people = 0, down_until = -9.0, next_stumble = -9.0 }
+    return { bar = -99, since = -99, shot_bar = -99, mood = "", people = 0, down_until = -9.0, next_stumble = -9.0, back = nil :: number? }
 end
 local show_now = new_show()
 
@@ -2023,10 +2052,7 @@ local function direct(now: number)
     if g.stumble then
         g.stumble = false
         if now >= s.next_stumble then
-            s.down_until, s.next_stumble, s.mood = now + STUMBLE_TIME, now + 6, "stumble"
-            play_all("miss", "player") -- you stop and look at your hands; the others play on
-            cut_to_name("you")
-            s.shot_bar = s.bar
+            s.down_until, s.next_stumble = now + STUMBLE_TIME, now + 6 -- the crowd hears it
             say(string.format("%.1f s: stumble", now))
         end
     end
@@ -2041,34 +2067,49 @@ local function direct(now: number)
     if joined and s.mood ~= "" then
         return
     end
-    -- The next camera, on the bar line
-    if s.shot_bar == -99 then
-        s.shot_bar = bar
-    elseif #shots > 1 and bar - s.shot_bar >= (if g.over then 1 else SHOT_BARS[mult_of(g.streak)]) then
-        s.shot_bar = bar
-        cut_to(shot.n % #shots + 1)
-    end
-    if now < s.down_until then
-        return
-    end
-    local mood = if g.over or mult_of(g.streak) >= 3 then "hype" else "groove"
     local people = 0
     for _, a in ipairs(actors) do
         people += if a.role == "cheer" then 0 else 1
     end
-    if s.mood ~= "" and s.mood ~= "stumble" and bar - s.since < 2 then -- no flitting to and fro
+    if s.mood == "" then -- they have been playing since before the curtain
+        s.mood, s.since, s.people, s.shot_bar = "groove", bar, people, bar
+        play_all("groove", nil, true)
+        say(string.format("%.1f s: the band plays groove, camera %s", now, if shot.now then shot.now.name else "none"))
+        return
+    elseif people > s.people then -- somebody came late
+        play_all(s.mood, nil, true)
+    end
+    s.people = people
+    -- The next camera, on the bar line. If the two of you are to play differently, it is the one on the drums.
+    if s.shot_bar == -99 then
+        s.shot_bar = bar
+    end
+    if #shots < 2 or bar - s.shot_bar < (if g.over then 1 else SHOT_BARS[mult_of(g.streak)]) then
         return
     end
-    if mood == s.mood and people <= s.people then
+    local mood = if g.over or mult_of(g.streak) >= 3 then "hype" else "groove"
+    local drums = real.shot_of("drums")
+    local change = mood ~= s.mood and bar - s.since >= (if shot.n % #shots + 1 == drums then 2 else 8) -- no flitting to and fro
+    s.shot_bar = bar
+    if change and drums and shot.n ~= drums then
+        s.back = shot.n
+        cut_to(drums)
+    else
+        local n = (s.back or shot.n) % #shots + 1
+        if s.back and n == drums then -- it has just been there
+            n = n % #shots + 1
+        end
+        s.back = nil
+        cut_to(n)
+        change = change and not drums
+    end
+    if not change then
         return
     end
-    if mood == s.mood then -- somebody came late
-        play_all(mood, nil, true)
-        s.people = people
-        return
-    end
+    real.hard = not drums -- nowhere to do it unseen: together with the cut
     play_all(mood)
-    s.mood, s.since, s.people = mood, bar, people
+    real.hard = false
+    s.mood, s.since = mood, bar
     say(string.format("%.1f s: x%d, the band plays %s, camera %s", now, worth(g), mood, if shot.now then shot.now.name else "none"))
 end
 
@@ -2227,7 +2268,7 @@ local function play_song()
             send({ cmd = "stop" })
             send({ cmd = "listen", on = false })
             real.crowd(0.22)
-            play_all("ready")
+            real.cut_move("ready", "wide")
             say(string.format("%.1f s: the menu", at))
             real.page.pad = ui.pad
             real.break_at = at
@@ -2235,6 +2276,7 @@ local function play_song()
             say("the menu: " .. what)
             if what == "resume" then
                 show_now = new_show()
+                real.cut_move("groove", "left")
                 pick_up(at, 2)
             elseif what == "restart" then
                 if g.over then
@@ -2242,6 +2284,7 @@ local function play_song()
                 end
                 g = new_game()
                 game, show_now = g, new_show()
+                real.cut_move("groove", "left")
                 pick_up(TRACK.first_beat - 4 * BEAT - 0.3, 0)
             else
                 if what == "songs" then
@@ -2446,9 +2489,8 @@ local function play_song()
     say(if #pose.trouble == 0 then "no trouble with the movements" else "movements: " .. table.concat(pose.trouble, "; "))
     vise.storage.set("input_ms", offsets.input)
     say(string.format("your timing is now %+.0f ms; %d camera cuts; %d people came; %d cheer, %d clap instead", offsets.input, shot.cuts, crowd_count.came, cheering.yes, cheering.no))
-    cut_to_name("wide")
     local good = results.stars >= 3
-    play_all(if good then "win" else "lose")
+    real.cut_move(if good then "win" else "lose", "wide")
     stage.pyro(good)
     if watching then
         results = nil
@@ -2457,6 +2499,9 @@ local function play_song()
     real.crowd(if good then 1 else 0.5)
     real.cheer(if good then 3 else 1, 1)
     while clock() < bow + 7.5 and not stop_asked do
+        if clock() > bow + 2.5 then
+            cut_to_name("wide")
+        end
         send({ cmd = "poll" })
         if good and clock() - real.cheered > 3.2 then
             real.cheer(2, 0.8)

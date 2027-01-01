@@ -70,6 +70,7 @@ static bool g_partner = true;
 
 static vise::offline::Core* g_core = nullptr;
 static std::vector<std::string> g_pose;
+static std::vector<uint64_t> g_pose_cam; // the camera that was on at that moment
 
 static void log_sink(void*, vise_log_level_t level, vise_str_view_t v) noexcept
 {
@@ -576,6 +577,7 @@ static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
             if (const uint64_t who = std::strtoull(s.substr(at + 7, 2).c_str(), nullptr, 16); who > 2)
                 g_bass.insert(who);
         g_pose_at.push_back(g_song_time ? g_song_time() : -1000.0);
+        g_pose_cam.push_back(g_cams_on.size() == 1 ? *g_cams_on.begin() : 0);
         const auto at = s.find("\"ped\":\"");
         const uint64_t ped = at == std::string::npos ? 0 : std::strtoull(s.substr(at + 7, 2).c_str(), nullptr, 16);
         if (s.find("\"cmd\":\"play\"") != std::string::npos) {
@@ -1429,7 +1431,7 @@ int main(int argc, char** argv)
                 std::printf("NO SUCH CLIP: %s\n", clip.c_str());
                 ++bad;
             }
-            const bool loose = clip.ends_with("-miss") || clip.ends_with("-win") || clip.ends_with("-lose") || clip.ends_with("-ready") || g_pose_at[i] < -900;
+            const bool loose = clip.ends_with("-miss") || clip.ends_with("-win") || clip.ends_with("-lose") || clip.ends_with("-ready");
             plays[ped] += !loose; // while the stage is put up and after the song they need not be in time
             if (loose)
                 continue;
@@ -1522,11 +1524,32 @@ int main(int argc, char** argv)
                     ++off_line;
             }
         std::printf("%zu cameras, %d cuts, %d of them not on a bar line\n", g_cams.size(), during, off_line);
-        // A stumble cuts at once, and the end goes back to the wide shot
+        // A fade from one movement into another can show a body jumping, so nobody may be seen in one: only the two in front change in the
+        // song, with the camera on the drums, and every other change comes at once with a cut.
+        uint64_t drum_cam = 0;
+        for (const auto& l : g_logs)
+            if (const auto at = l.find("cameras: "); at != std::string::npos && l.find("drums", at) != std::string::npos)
+                drum_cam = 5 + std::count(l.begin() + at, l.begin() + l.find("drums", at), ',');
+        int seen = 0, hidden = 0;
+        for (size_t i = 0; i < g_pose.size(); ++i) {
+            const auto& p = g_pose[i];
+            if (g_pose_at[i] < -900 || p.find("\"cmd\":\"play\"") == std::string::npos || p.find("-clap") != std::string::npos)
+                continue;
+            const bool front = p.find("-guitar-") != std::string::npos || p.find("-bass-") != std::string::npos;
+            const bool at_once = p.find("\"blend\":\"0.05\"") != std::string::npos;
+            const bool cut = std::any_of(g_cuts.begin(), g_cuts.end(), [&](const auto& c) { return std::abs(c.first - g_pose_at[i]) < 0.05; });
+            if ((at_once && cut) || (front && drum_cam && g_pose_cam[i] == drum_cam))
+                ++hidden;
+            else
+                ++seen, std::printf("SEEN CHANGING at %.2f: %s\n", g_pose_at[i], p.c_str());
+        }
+        std::printf("%d changes of movement in the song, %d of them in view\n", hidden + seen, seen);
+        check(seen == 0, "nobody is seen changing from one movement to another");
+        // The end goes back to the wide shot
         check(g_lines > 20 && has("cameras left out: none"), "no camera is left out without a reason");
         check(!g_nude && has("not copied, naked: a_f_o_aa_nudist_nude_mixed_mid_00"), "nobody naked in the crowd or the band");
         check(g_swim_band == 0 && g_swim_crowd > 0, "swimwear in the crowd, not in the band");
-        check(g_cams.size() == 8u && during >= int(mode != "stop" && mode != "knocked") && off_line <= (mode == "song" ? 2 : 1), "cameras cut on the bar lines");
+        check(g_cams.size() == 8u && during >= int(mode != "stop" && mode != "knocked") && off_line <= (asked == "break" ? 3 : 1), "cameras cut on the bar lines, and when our menu opens and closes");
         check(g_cams_gone.size() == g_cams.size() && g_cams_on.empty(), "every camera was put away");
         std::printf("crowd: %d asked, %zu came, %zu deleted\n", g_asked, g_arrived.size(), g_deleted.size());
         if (!g_partner)
