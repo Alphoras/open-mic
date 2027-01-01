@@ -190,7 +190,7 @@ class Pose:
             if solid: deep = max(deep, max(solid(e + (h - e) * t, .047 - .017 * t) for t in np.linspace(0, 1, 9)))
             easy = 0
             if s == 'R' and getattr(self, 'hanging', None):
-                u = self.R[IX['Spine6']].T @ unit(e - self.P[s + '_UpperArm']); easy = 1.6 * max(0, np.degrees(np.arccos(np.clip(-u[2], -1, 1))) - self.hanging) + 70 * max(0, -u[1] - .45) + 90 * max(0, u[0] + .05)
+                u = self.R[IX['Spine6']].T @ unit(e - self.P[s + '_UpperArm']); easy = 1.6 * max(0, np.degrees(np.arccos(np.clip(-u[2], -1, 1))) - self.hanging) + 70 * max(0, -u[1] - FORWARD) + 90 * max(0, u[0] + .05)
             cost = easy + deep * 1500 + max(self.bend - want, 0) + max(self.twist - 80, 0) * .5 + abs(a - once[0] if give else a) * (.35 if give else getattr(self, 'elbow', .08))
             self.costs[s][a] = cost
             if best is None or cost < best[0]: best = (cost, a, deep, self.bend, self.twist, self.over)
@@ -232,6 +232,7 @@ SEX = {'jason': 'male', 'lucia': 'female'}
 # Where it hangs was searched for with real clothes of the game over every movement: nothing of the guitar inside them, and
 # about a centimetre of air. The body bends between hips and chest, so a guitar fixed to the chest went through the belly.
 HOLD = 'Pelvis'
+LOOSE = .60           # the same while they play on: those movements bend far less to begin with
 SPINE = .25           # how much of the bending between hips and chest is left to somebody who holds a guitar
 BULK = {'jason': (.190, .150)}; HANGS = {'jason': (-.049, -.008, -.120), 'lucia': (-.025, -.012, -.142)}; AHEAD = {'jason': -5, 'lucia': -8}; UP = {'jason': 29, 'lucia': 26}; TILT = {'jason': 8, 'lucia': 13}; NEARER = {'jason': .04}; ELBOW = {'jason': .14}
 
@@ -246,8 +247,12 @@ def in_guitar(g, at, G, q, r):
 
 _chord, _cost = {}, {}
 PALM_OFF = .058
-STRUM = {'jason': -.138, 'lucia': -.19}        # where along the strings
-PICK = {'jason': (.678, -.008, .453), 'lucia': (.797, .055, .536)}     # which way the picking hand points: down, into the strings, along the neck
+# The picking hand, in the guitar's own frame (x down across the strings, y into the body, z along the neck).
+STRUM = {'guitar': {'jason': -.180, 'lucia': -.205}, 'bass': {'jason': -.205, 'lucia': -.220}}      # where the pick or the fingers meet the strings: over the pickups
+PICK = {'jason': (.93, -.30, .15), 'lucia': (.93, -.12, .35)}       # which way the hand points
+HANGING, FORWARD = 50, .60      # how far the right upper arm may leave the side, and how far ahead it may reach, before it counts against a pose
+ROLL = 12             # the thumb's side is a little nearer to the strings
+HOLDS = {'guitar': ((48, 52), (58, 50), (62, 48), (62, 44)), 'bass': ((30, 34), (34, 38), (52, 50), (58, 48))}     # how each finger is bent: round a pick, or two of them free to pluck
 GRIP = (.060, -.030, 70)      # where the knuckles are against the neck (below it, in front of it), and how far the hand leans forward
 def fret_fingers(p, key, g, gp, G, strings):
     """Bends each finger so its tip lies on a string and nothing goes through the neck. Worked out once a chord."""
@@ -270,9 +275,49 @@ def fret_fingers(p, key, g, gp, G, strings):
     return _chord[key]
 
 
+def picking(p, where, turn, G, who, shape, pinch):
+    """Wrist, fingers' way and palm, so that the pick (or the two plucking fingertips) is exactly at a place."""
+    fd = turn @ unit(G @ np.array(PICK[who])); pn = G[:, 1] - fd * (G[:, 1] @ fd); pn = rot(fd, ROLL) @ (turn @ unit(pn)); pn = unit(pn - fd * (pn @ fd)); i = SIDE['R'] + 3
+    H = frame(fd, pn) @ frame(REST[i], PALM_OUT['R']).T; q = Pose(p.sk); q.R = list(p.R); q.R[i] = H; q.P = {'R_Hand': np.zeros(3)}
+    for f in range(4): q.flex('R', f + 1, *shape[f])
+    q.joints('R')
+    if pinch: q.thumb_to('R', q.P['R_Tip1'] * .75 + q.P['R_Finger13'] * .25 + pn * .004, most=60); q.joints('R')
+    tip = q.P['R_Tip1'] * .6 + q.P['R_Tip0'] * .4 + unit(q.P['R_Tip1'] - q.P['R_Finger13']) * .006 if pinch else (q.P['R_Tip1'] + q.P['R_Tip2']) / 2
+    return where - tip, fd, pn
+
+
+# One bar of strumming: for the down and the up stroke of each beat, how loud (0: the hand passes over the strings; -1: the chord rings and the hand hardly moves)
+BARS = {'groove': [((1, .0), (.62, .70), (.0, .78), (.66, .55)), ((1, .55), (.0, .72), (.80, .0), (.60, .62)), ((1, .0), (.0, .66), (.72, .0), (.0, .58)), ((.9, .0), (-1, -1), (-1, .0), (.55, .60))],
+        'hype': [((1, .70), (.85, .75), (.0, .90), (.85, .75)), ((1, .0), (.95, .80), (.80, .85), (1, .85)), ((1, .0), (1, .0), (.0, .85), (.9, .80)), ((1, -1), (-1, .0), (.80, .75), (1, .70))]}
+
+
+_order = {}
+def strum(u, n, mood, who):
+    """Where the hand is across the strings (-1 above, 1 below), how far it is lifted off them, and how hard it goes.
+    The arm never stops swinging; what changes is how wide it swings and whether it touches."""
+    if (who, mood, n) not in _order:       # which bar comes when: never the same one three times, the quiet one seldom
+        g = chance(who, mood, 'bars'); o = []
+        while len(o) < n // 4: c = int(g.choice(4, p=[.34, .28, .24, .14])); o += [c] if o[-2:] != [c, c] and not (c == 3 and 3 in o[-3:]) else []
+        _order[who, mood, n] = o
+    u %= n; k = int(u); bars = [BARS[mood][c] for c in _order[who, mood, n]]; at = lambda j, h: bars[(j % n) // 4 % len(bars)][(j % n) % 4][h]; v = u - k
+    down, up, nx = at(k, 0), at(k, 1), at(k + 1, 0); wide = lambda a: .62 + .38 * a if a >= 0 else .22
+    d = .44             # a down stroke falls a little faster than the up stroke comes back
+    if v < d: w = v / d; x = -np.cos(np.pi * w); hard = down; top, low = wide(down), wide(down) * .9
+    else: w = (v - d) / (1 - d); x = np.cos(np.pi * w); hard = up; top, low = wide(nx), wide(down) * .9
+    return x * (low if x > 0 else top), (1 - min(max(hard, 0) * 2, 1)) * (.5 if hard < 0 else 1) * np.sin(np.pi * w), hard
+
+
 # ---- how the band moves ----
 # The bodies are real: captured dances and swaying to music out of the game's own files (mocap.py). The arms are ours,
 # solved onto the instrument. Nothing follows a song's tempo; every clip simply runs at its own natural speed.
+
+def strokes(T, inst, mood):
+    """How many strokes fit into a clip, in whole bars."""
+    k, sec = (4, .36 if mood == 'hype' else .44) if inst == 'bass' else (8, .44 if mood == 'hype' else .52); return k * round(T / (k * sec))
+
+
+def accent(k, n, mood, who): strum(0, n, mood, who); return BARS[mood][_order[who, mood, n][k // 4]][k % 4][0]
+
 
 def ramp(t, marks, length, move=.28):
     """marks: (second, value) all round the loop. Holds each value and glides to the next just before its time.
@@ -307,13 +352,16 @@ class Loop:
         for b in range(1, 12): T[b] = H @ slerp(self.bent[b], H.T @ T[b], k if b < 9 else (1 + k) / 2)
         return T
 
-    def stand(self, p, i, lean=5.0, much=1.0, spine=1.0):
+    def stand(self, p, i, lean=5.0, much=1.0, spine=1.0, pose=None):
         """Puts the body in place for picture i, bent forward by `lean` degrees on average."""
         i %= self.n; T = self.T[i] if spine == 1 else self.calmed(i, spine); leg = sum(np.linalg.norm(p.b(a) - p.b(b)) for a, b in (('L_Thigh', 'L_Calf'), ('L_Calf', 'L_Foot'))); face = rot(Z, -self.yaw)
         mean = self.q['hips'].mean(0); p.root = face @ (mean + (self.q['hips'][i] - mean) * [much, much, 1]) * leg
+        if pose is not None:      # a posture on top: (bent forward, neck of the guitar up, turned to the left, knees bent in metres)
+            fwd, up, left, knees = pose; lean = lean + fwd * .75; p.root = p.root + np.array([-.0016 * up, .0022 * fwd, -knees])
         for k in range(12):
             R = face @ T[k]
-            if k >= 2: R = R @ rot(X, (lean - self.lean) * min(1, (k - 1) / 4))          # the correction grows up the spine
+            if k >= 2: R = R @ rot(X, (lean - (self.leans[i] if hasattr(self, 'leans') else self.lean)) * min(1, (k - 1) / 4))          # the correction grows up the spine
+            if pose is not None: a = min(1, k / 7); R = rot(Z, left * (.7 + .3 * a)) @ rot(Y, -up * (1 - .75 * a)) @ rot(X, fwd * .25) @ R       # the hips tilt, the shoulders come back over the feet
             p.R[k] = R
         p.settle(); p.foot0 = [face @ T[12], face @ T[13]]
         for s, j in (('L', 0), ('R', 1)):
@@ -325,10 +373,92 @@ class Loop:
         i %= self.n; return turn_part(self.T[i][6] @ self.chest.T, much), turn_part(self.T[i][11] @ self.head.T, much)
 
 
+FLIP = np.diag([-1., 1., 1.])
+SWAP = 1.5      # seconds in which one movement goes over into the next; the feet follow with a small step each
+class Mix(Loop):
+    """Several captured movements one after the other as one long loop, so that nobody rocks to and fro in the same way for a whole song.
+    parts: (loop, seconds of it, speed, left and right swapped, which way the body faces in degrees, how wide it moves)."""
+    def __init__(self, parts, key=''):
+        P = []; g = chance('feet', key); ahead = g.choice((-1, 1))
+        for name, sec, speed, flip, turn, wide in parts:
+            L = Loop(name); T, h, a, k = L.T, L.q['hips'].astype(float), L.q['ankle'].astype(float), L.q['knee'].astype(float); yaw = L.yaw
+            if flip: T = FLIP @ T @ FLIP; T = np.concatenate([T[:, :12], T[:, [13, 12]]], 1); h, a, k = h * [-1, 1, 1], a[:, ::-1] * [-1, 1, 1], k[:, ::-1] * [-1, 1, 1]; yaw = -yaw
+            face = rot(Z, turn - yaw); ahead = -ahead; own = np.array([[g.uniform(0, .06), ahead * g.uniform(.01, .06), 0], [-g.uniform(0, .06), -ahead * g.uniform(.01, .06), 0]]); m = h.mean(0); h = m + (h - m) * [wide, wide, 1]; P.append(dict(T=face @ T, h=h @ face.T + own.mean(0), a=a @ face.T + own, k=k @ face.T, lean=L.lean, n=len(h), sec=sec, speed=speed, stand=np.median(a @ face.T, 0) + own))
+        def at(q, x):          # a picture between two pictures
+            x %= q['n']; i = int(x); f = x - i; j = (i + 1) % q['n']; return [q[c][i] * (1 - f) + q[c][j] * f for c in 'hak'] + [np.stack([slerp(A, B, f) for A, B in zip(q['T'][i], q['T'][j])])]
+        def apart(q, x, r, y):       # how different two movements look while one goes over into the other
+            i = (x + np.arange(0, SWAP * FPS, 6) * q['speed']).astype(int) % q['n']; j = (y + np.arange(0, SWAP * FPS, 6) * r['speed']).astype(int) % r['n']
+            return sum(w * np.linalg.norm(q['T'][i, b] - r['T'][j, b]) for b, w in ((0, 1), (6, 1), (11, .5))) + 12 * np.linalg.norm(q['h'][i] - r['h'][j])
+        P[0]['from'] = 0.0
+        for q, r in zip(P, P[1:]): end = q['from'] + q['sec'] * FPS * q['speed']; r['from'] = float(min(range(0, r['n'], 3), key=lambda y: apart(q, end, r, y)))
+        q = P[-1]; q['sec'] = min(np.arange(q['sec'] - 1.5, q['sec'] + 1.5, .1), key=lambda t: apart(q, q['from'] + t * FPS * q['speed'], P[0], 0))
+        cut = np.round(np.cumsum([0] + [q['sec'] for q in P]) * FPS).astype(int); n = self.n = int(cut[-1]); self.length = n / FPS; T, h, a, k, lean = [], [], [], [], []; self.steps = []
+        for i in range(n):
+            j = int(np.searchsorted(cut, i, 'right')) - 1; q = P[j]; o = P[j - 1]; u = (i - cut[j]) / FPS / SWAP; now = at(q, q['from'] + (i - cut[j]) * q['speed']); now[1] = now[1] - q['stand']; st = q['stand'].copy(); le = q['lean']
+            if u < 1:
+                was = at(o, o['from'] + (i - cut[j] + (cut[j] - cut[j - 1] if j else cut[-1] - cut[-2])) * o['speed']); w = sm(u); first = j % 2; was[1] = was[1] - o['stand']
+                go = [sm(np.clip((u - (.05 if s == first else .50)) / .42, 0, 1)) for s in (0, 1)]; gap = np.linalg.norm((q['stand'] - o['stand'])[:, :2], axis=1)
+                for s in (0, 1): st[s] = o['stand'][s] * (1 - go[s]) + q['stand'][s] * go[s]; st[s, 2] += min(.055, .5 * gap[s]) * 4 * go[s] * (1 - go[s])
+                R = [slerp(A, B, go[b - 12] if b >= 12 else w) for b, (A, B) in enumerate(zip(was[3], now[3]))]; now = [was[c] * (1 - w) + now[c] * w for c in range(3)] + [np.stack(R)]; le = o['lean'] * (1 - w) + le * w
+                if i == cut[j]: self.steps.append((i / FPS, gap * 87))
+            T.append(now[3]); h.append(now[0]); a.append(now[1] + st); k.append(now[2]); lean.append(le)
+        self.T = np.array(T); self.q = dict(hips=np.array(h), ankle=np.array(a), knee=np.array(k)); self.leans = np.array(lean); self.yaw = 0.0
+        u, _, v = np.linalg.svd(self.T[:, 6].mean(0)); self.chest = u @ v; u, _, v = np.linalg.svd(self.T[:, 11].mean(0)); self.head = u @ v; f = self.chest @ Z; self.lean = np.degrees(np.arctan2(-f[1], f[2]))
+
+
+# Who moves how: calm and heavy, or busy, never two of the same. The guitar and the bass player share nothing.
+MIX = {
+    'jason-guitar-groove': [('mediumbeat-high-4', 8.0, .92, 0, 4, 1), ('downbeat-medium-1', 9.5, 1, 0, -6, .9), ('mediumbeat-high-3', 7.5, .95, 1, 8, 1), ('downbeat-high-4', 7.0, 1, 0, -2, 1.3)],
+    'jason-bass-groove': [('downbeat-high-5', 7.5, .9, 1, -5, 1), ('mediumbeat-low-6', 9.0, 1, 0, 6, 1), ('mediumbeat-high-5', 8.0, 1, 1, -3, 1), ('downbeat-medium-2', 6.5, .9, 0, 7, 1.1)],
+    'lucia-guitar-groove': [('mediumbeat-high-6', 8.5, .95, 0, -5, 1), ('downbeat-high-1', 6.5, .92, 1, 5, 1), ('mediumbeat-medium-11', 8.5, 1, 0, -2, 1), ('upbeat-low-3', 7.0, .95, 1, 8, 1)],
+    'lucia-bass-groove': [('mediumbeat-medium-5', 9.0, 1, 1, 5, .9), ('downbeat-high-6', 7.0, .9, 0, -6, 1.1), ('upbeat-medium-4', 7.0, .95, 1, 2, 1), ('mediumbeat-low-5', 8.0, 1, 0, -4, 1.4)],
+    'jason-guitar-hype': [('very_upbeat-medium-2', 8.0, 1, 0, -6, 1), ('very_upbeat-low-3', 7.0, 1, 1, 6, 1), ('upbeat-high-4', 9.0, 1, 0, 0, 1), ('very_upbeat-medium-6', 6.5, .95, 1, 9, 1)],
+    'jason-bass-hype': [('upbeat-high-5', 8.5, 1, 1, 5, 1), ('mediumbeat-high-9', 7.0, 1, 0, -6, 1), ('upbeat-medium-2', 9.5, 1, 1, 2, 1), ('very_upbeat-high-5', 6.5, .9, 0, 7, 1)],
+    'lucia-guitar-hype': [('upbeat-medium-3', 7.5, 1, 0, 6, 1), ('very_upbeat-high-2', 7.0, .88, 1, -5, 1.1), ('very_upbeat-low-6', 8.5, 1, 0, 2, 1), ('upbeat-high-3', 7.5, 1, 1, 8, 1.1)],
+    'lucia-bass-hype': [('very_upbeat-high-4', 7.5, .88, 1, -4, .9), ('mediumbeat-high-1', 6.5, .95, 0, 6, 1), ('upbeat-low-4', 9.0, 1, 1, 0, .8), ('very_upbeat-low-4', 7.0, 1, 0, -7, 1.3)],
+    'male-drums-groove': [('very_upbeat-high-2', 8, .85, 0, 0, 1), ('mediumbeat-medium-3', 9, 1, 0, 0, 1), ('upbeat-high-3', 8, .9, 1, 0, 1)],
+    'male-drums-hype': [('very_upbeat-high-5', 8, .9, 0, 0, 1), ('mediumbeat-high-9', 8, 1, 1, 0, 1), ('very_upbeat-high-3', 8, .85, 0, 0, 1)],
+    'female-drums-groove': [('mediumbeat-high-4', 8, 1, 1, 0, 1), ('downbeat-medium-7', 9, 1, 0, 0, 1), ('mediumbeat-high-1', 8, .9, 0, 0, 1)],
+    'female-drums-hype': [('very_upbeat-high-4', 8, .85, 0, 0, 1), ('very_upbeat-medium-2', 9, 1, 1, 0, 1), ('very_upbeat-high-2', 8, .9, 0, 0, 1)],
+    'male-keys-groove': [('mediumbeat-medium-2', 9, 1, 0, 0, 1), ('mediumbeat-high-3', 8, .95, 1, 0, 1), ('mediumbeat-low-3', 8, 1, 0, 0, 1.2)],
+    'male-keys-hype': [('very_upbeat-high-3', 7, .88, 0, 0, .9), ('upbeat-high-4', 9, 1, 1, 0, 1), ('very_upbeat-medium-2', 8, 1, 0, 0, 1)],
+    'female-keys-groove': [('mediumbeat-high-6', 8, .95, 1, 0, 1), ('downbeat-medium-5', 8, 1, 0, 0, 1.5), ('mediumbeat-high-4', 8, .92, 0, 0, 1)],
+    'female-keys-hype': [('very_upbeat-high-5', 8, .9, 1, 0, 1), ('upbeat-medium-3', 8, 1, 0, 0, 1), ('very_upbeat-low-3', 8, 1, 1, 0, 1)],
+}
 _loops = {}
 def loop(name):
-    if name not in _loops: _loops[name] = Loop(name)
+    if name not in _loops: _loops[name] = Mix(MIX[name], name) if name in MIX else Loop(name)
     return _loops[name]
+
+
+def chance(*key): return np.random.default_rng(joaat('-'.join(map(str, key))))       # the same every time
+
+
+# How someone holds themselves while playing: (bent forward, guitar's neck up, turned to the left: degrees; knees bent: metres)
+POSTURES = {'groove': [(0, 0, 0, 0), (-5, 6, 6, 0), (7, -1, 3, .012), (1, 3, 13, .004), (2, 1, -10, 0), (-3, -3, -4, .006)],
+            'hype': [(0, 1, 0, .01), (-10, 9, 5, .012), (12, -2, 2, .045), (3, 5, 16, .020), (4, 2, -13, .015), (-5, -4, 8, .030)]}
+
+
+_plan = {}
+def plan(who, inst, mood, T):
+    """What a player does in a long clip, without a pattern: the chords (when, where on the neck, which shape) and the looks at the hands."""
+    key = (who, inst, mood)
+    if key not in _plan:
+        g = chance(*key); fr = FRETS[mood]; t, last, shape, C = 0.0, -1, -1, []
+        while t < T - 1.2:
+            k = g.choice([j for j in range(len(fr)) if j != last]); c = g.choice([j for j in range(4) if j != shape]); C.append((t, fr[k], int(c))); last, shape = k, c; t += g.choice([1.1, 1.4, 1.7, 2.2, 2.9, 3.6], p=[.14, .2, .24, .2, .14, .08]) * (.85 if mood == 'hype' else 1.1)
+        if T - C[-1][0] < 1.0: C.pop()
+        if C[-1][2] == C[0][2]: C[-1] = C[-1][:2] + (next(j for j in range(4) if j not in (C[0][2], C[-2][2])),)
+        t, looks = g.uniform(1, 2.5), [(0, 0.0)]
+        while t < T - 4: on = g.uniform(1.3, 3.4); looks += [(t, g.uniform(.55, .9)), (t + on, 0.0)]; t += on + g.uniform(2.2, 6.5) * (1.3 if mood == 'hype' else 1)
+        big = [(f * (1 if who == 'jason' else .55 if f < 0 else .7), *rest) for f, *rest in POSTURES[mood]]; t, last, bag, P = 0.0, 0, [], [(0.0, np.array(big[0], float))]        # her arms are shorter: she leans less
+        while True:
+            t += g.uniform(2.2, 5.2) * (.8 if mood == 'hype' else 1)
+            if t > T - 2.5: break
+            if not bag: bag = [int(j) for j in g.permutation(len(big))]; bag = bag[::-1] if bag[0] == last else bag       # every posture comes before one comes again
+            last = bag.pop(0); P.append((t, np.array(big[last]) * g.uniform(.75, 1.15)))
+        _plan[key] = C, looks, P
+    return _plan[key]
 
 
 _hang = {}
@@ -345,35 +475,42 @@ def face_to(p, yaw, pitch, w):
     """Turns the head some of the way (w) to where the hands are; the neck shares it."""
     if w <= 0: return
     C = p.R[IX['Spine6']]; f = C @ -Y; want = rot(Z, np.degrees(np.arctan2(f[0], -f[1])) + yaw) @ rot(X, pitch); H = slerp(p.R[IX['Head']], want, w)
-    for n, k in (('Neck0', .3), ('Neck2', .65), ('Head', 1)): p.R[IX[n]] = slerp(C, H, k)
+    in_ = sm(min(w / .3, 1))          # the neck goes over to it little by little, or it snaps when the look ends
+    for n, k in (('Neck0', .3), ('Neck2', .65), ('Head', 1)): p.R[IX[n]] = slerp(p.R[IX[n]], slerp(C, H, k), in_ if n != 'Head' else 1)
     p.settle()
 
 
 HANG = 5.0      # how far forward the players lean on average; the guitar hangs straight at that
+WIN_ELBOW = (.9, .35, -.5)      # with the other fist in the air the body leans so far that the usual way for the left elbow would flip over
 CH = [((-.004, .006, -.010, .012), .30), ((.010, -.002, .004, -.008), .16), ((-.010, -.010, .004, .010), .40), ((.004, .012, -.004, .006), .24)]     # which string each finger is on, and how slanted the hand is
-FRETS = {'groove': [.20, .27, .17, .24, .30], 'hype': [.30, .22, .34, .26, .18, .32], 'miss': [.21, .21], 'win': [.24, .24], 'lose': [.20, .20], 'ready': [.205, .205]}
+FRETS = {'groove': [.20, .27, .17, .24, .30], 'hype': [.30, .22, .34, .26, .18, .24], 'miss': [.21, .21], 'win': [.24, .24], 'lose': [.20, .20], 'ready': [.205, .205]}
 
 
 def player(sk, who, inst, mood, i):
     """One picture of a standing guitar or bass player."""
-    g = dict(GUITARS[inst], strum=STRUM[who]); p = Pose(sk); p.bulk = BULK.get(who, (.165, .120)); p.elbow = ELBOW.get(who, .08); bass = inst == 'bass'; still = mood in ('miss', 'lose', 'ready'); L = loop({'miss': 'miss', 'ready': 'miss', 'lose': 'lose'}.get(mood, who + '-' + mood)); T = L.length
+    g = dict(GUITARS[inst], strum=STRUM[inst][who]); p = Pose(sk); p.bulk = BULK.get(who, (.165, .120)); p.elbow = ELBOW.get(who, .08); bass = inst == 'bass'; still = mood in ('miss', 'lose', 'ready'); L = loop({'miss': 'miss', 'ready': 'miss', 'lose': 'lose', 'win': who + '-win'}.get(mood, '%s-%s-%s' % (who, inst, mood))); T = L.length; free = mood in ('groove', 'hype')
     t = 0.0 if mood == 'ready' else i / FPS
-    L.stand(p, 0 if mood == 'ready' else i, lean=HANG + {'lose': 5, 'miss': 3}.get(mood, 0), much=.8, spine=SPINE)
+    chords, looks, holds = plan(who, inst, mood, T) if free else (None, None, None); pose = None
+    if free:
+        pose = np.array(ramp(t, holds, T, 1.25)[0]); n = strokes(T, inst, mood); u = t * n / T
+        k = int(u) % n; hit = {'guitar': max(0, accent(k, n, mood, who) - .7) / .3, 'bass': (1, 0, 0, .5, 0, .6, 0, 0)[k % 8]}[inst] * np.sin(np.pi * (u % 1)) ** 2; pose = pose + np.array([2.4, 0, 0, .009]) * hit * (1.5 if mood == 'hype' else 1)       # the body goes with the hard strokes
+    L.stand(p, 0 if mood == 'ready' else i, lean=HANG + {'lose': 5, 'miss': 3}.get(mood, 2.5 if free and who == 'lucia' else 0), much=1 if free else .8, spine=LOOSE if free else SPINE, pose=pose)
     # the eyes: on the hands now and then, else wherever the captured head goes
-    half = T / 2; w = {'groove': ramp(t, [(0, 0.0), (T * .30, .85), (T * .62, 0.0), (T * .84, .6)], T, .55)[0], 'hype': ramp(t, [(0, 0.0), (T * .45, .7), (T * .63, 0.0)], T, .5)[0], 'miss': .95, 'ready': .95, 'lose': .8, 'win': 0}[mood]
+    w = ramp(t, looks, T, .55)[0] if free else {'miss': .95, 'ready': .95, 'lose': .8, 'win': 0}[mood]
     face_to(p, 24 if mood != 'lose' else 4, {'miss': 27, 'ready': 27, 'lose': 30}.get(mood, 22), float(w))
     at, G = hang(p, sk, who, inst)
     gp = lambda x, y, z: at + G @ np.array([x, y, z]); p.guitar = (at, G); solid = lambda q, r: in_guitar(g, at, G, q, r)
 
     # left hand: a chord every two seconds or so; on the way it comes off the strings and slides along the neck
-    fr = [f - NEARER.get(who, 0) for f in FRETS[mood]]; m = len(fr) if still or mood == 'win' else max(2, int(round(T / (1.7 if mood == 'hype' else 2.1)))); step = T / m
-    tf = (t + (0.4 if bass else 0)) % T; where, moving = ramp(tf, [(k * step, fr[k % len(fr)] if k < m - 1 or m <= len(fr) else fr[(k + 2) % len(fr)]) for k in range(m)], T, .26)
+    if not free: fr = [(0.0, FRETS[mood][0], 1)]
+    else: fr = chords
+    m = len(fr); start = np.array([c[0] for c in fr] + [T]); tf = (t + (0.4 if bass else 0)) % T; where, moving = ramp(tf, [(c[0], c[1] - NEARER.get(who, 0)) for c in fr], T, .30)
     if still or mood == 'win': moving = 0
     g['front'] = float(np.interp(where, *FRONT[inst]))
-    chord, _ = ramp(tf, [(k * step, np.eye(4)[k % 4]) for k in range(m)], T, .26)
+    chord, _ = ramp(tf, [(c[0], np.eye(4)[c[2]]) for c in fr], T, .30)
     if still or mood == 'win': chord = np.eye(4)[1]
     tilt = sum(c * CH[k][1] for k, c in enumerate(chord)); lx, ly, la = GRIP
-    since = tf % step; shake = np.sin(2 * np.pi * 5.2 * tf) * sm(np.clip((since - .7) / .3, 0, 1)) * (moving < .01) * (0 if still else .0035)           # vibrato once a chord has rung for a while
+    now_k = max(int(np.searchsorted(start, tf, 'right')) - 1, 0); now_k = min(now_k, m - 1); since = tf - start[now_k]; step = start[now_k + 1] - start[now_k]; shake = np.sin(2 * np.pi * 5.2 * tf) * sm(np.clip((since - .7) / .3, 0, 1)) * (moving < .01) * (0 if still else .0035)           # vibrato once a chord has rung for a while
     def hand(tilt, off):
         a = np.radians(la); fd = unit(-G[:, 0] * np.cos(a) - G[:, 1] * np.sin(a) + G[:, 2] * tilt); pn = unit(-G[:, 0] * np.sin(a) + G[:, 1] * np.cos(a)); return gp(lx + .4 * off, g['front'] + ly - off, where + shake) - fd * .092, fd, pn
     p.shapes = []
@@ -381,13 +518,13 @@ def player(sk, who, inst, mood, i):
         if chord[k] > 0 or not still:
             wr, fd, pn = hand(CH[k][1], 0); key = (id(sk), inst, k)
             if key not in _chord: p.arm('L', wr, fd, pn, (.55, .25, -1)); at_z = where; fret_fingers(p, key, g, gp, G, CH[k][0])
-    wr, fd, pn = hand(tilt, .016 * moving); p.clear_arm('L', wr, fd, pn, (.55, .25, -1), solid=solid)
+    wr, fd, pn = hand(tilt, .016 * moving); p.clear_arm('L', wr, fd, pn, WIN_ELBOW if mood == 'win' else (.2, .6, -1) if free and who == 'lucia' else (.55, .25, -1), solid=solid)
     now = sum(c * np.array(_chord[(id(sk), inst, k)], float) for k, c in enumerate(chord) if c > 0)
     for f in range(4):
         lift = 16 * moving
         if not still and mood != 'win':       # a finger comes up and hammers down again, another one each time
-            beat = step / 4; j = int(since / beat); u = (since % beat) / beat
-            if f == [3, 2, 3, 1][(j + int(tf / step)) % 4] and j in (1, 2, 3): lift += 13 * (sm(u / .5) if u < .5 else 1 - sm(min((u - .5) / .28, 1)))
+            beat = max(step / 4, .42); j = int(since / beat); u = (since % beat) / beat
+            if f == [3, 2, 3, 1][(j + now_k) % 4] and j in (1, 2, 3) and (j + 1) * beat <= step + .01: lift += 13 * (sm(u / .5) if u < .5 else 1 - sm(min((u - .5) / .28, 1)))
         p.flex('L', f + 1, now[f][0] - lift, now[f][1] - lift * .8)
     p.thumb_to('L', gp(.004, g['back'] + .022, where + shake + .005), most=75, bend=4)
 
@@ -396,22 +533,27 @@ def player(sk, who, inst, mood, i):
         n = max(2, round(T / .62)); up = np.cos(2 * np.pi * t * n / T); C6 = p.R[IX['Spine6']]
         p.arm('R', p.P['Spine6'] + C6 @ np.array([-.25 - .02 * up, -.10 - .05 * (1 - up), .46 + .06 * up]), C6 @ unit((.05, -.12 - .10 * (1 - up), 1)), (.35, -1, 0), (-1, -.2, -.1), shrug=14 + 4 * up); p.fingers('R', 1.0); p.thumb_to('R', p.P['R_Hand'] + np.array([.03, -.09, .07]), most=70)
     else:
-        if bass:             # two fingers walk on the strings, and the hand goes from string to string
-            n = 2 * round(T / (.50 if mood == 'hype' else .62)); u = t * n / T; a = [0, 0]
+        shape = [list(h) for h in HOLDS[inst]]
+        if bass:             # two fingers walk on the strings, and the hand goes from string to string; now and then a note is left to ring
+            n = strokes(T, inst, mood); u = t * n / T; rest = (3, 6) if mood == 'groove' else (6,); a = [0, 0]
             if not still:
-                for f in (0, 1): v = (u + f) % 2 / 2; a[f] = sm(v / .55) if v < .55 else 1 - sm(min((v - .55) / .16, 1))       # opens slowly, plucks fast
-            s, _ = ramp(t, [(k * T / 6, [-.012, -.004, .010, .002, .014, -.006][k]) for k in range(6)], T, .16) if not still else (.0, 0)
-            pt = gp(float(s), g['strings'] - .003 * (a[0] + a[1] - 1), g['strum'] + .004 * np.sin(2 * np.pi * u / 2) * (not still)); turn = rot(G[:, 1], 3 * np.sin(np.pi * u) * (not still)); curl = (.56 - .28 * a[0], .56 - .28 * a[1], .50, .55)
-        else:                # the forearm swings all the time and the wrist whips after it; down strokes are big, some up strokes pass over the strings
-            n = 4 * round(T / (4 * (.46 if mood == 'hype' else .54))); u = t * n / T; big = {'groove': .040, 'hype': .049}.get(mood, 0); k = int(u) % 4; v = u % 1
-            down, back = [(1, .75), (.80, .95), (.95, .60), (.75, 1)][k]; nx = [(1, .75), (.80, .95), (.95, .60), (.75, 1)][(k + 1) % 4][0]
-            s = -np.cos(2 * np.pi * v); amp = down if v < .5 else back; x = big * s * (amp if (v < .25 or v > .75) else down)
-            x = big * (-np.cos(2 * np.pi * v)) * (down * (1 - v) + nx * v) ; miss = 0 if v < .5 else (1 - back) * np.sin(np.pi * (v - .5) * 2)
-            pt = gp(x + .004, g['strings'] - .002 - .010 * (x / .055) ** 2 - .035 * miss, g['strum'] + .10 * x); turn = rot(G[:, 1], np.degrees(.55 * x / .066)) @ rot(G[:, 2], 90 * x * 1.2); curl = (.50 + .04 * s * (big > 0), .55, .62, .66)
-        # the wrist stands off the body and the hand comes down to the strings from there
-        fd = turn @ unit(G @ np.array(PICK[who])); pn = turn @ unit(G[:, 1] * .95 - G[:, 0] * .32)
-        p.fist = pt; p.hanging = 42; p.clear_arm('R', pt - fd * .118 - pn * PALM_OFF, fd, pn, (-1, .3, -.6), solid=solid); p.fingers('R', curl); p.joints('R')
-        p.thumb_to('R', p.P['R_Tip1'] * .7 + p.P['R_Finger12'] * .3, most=45)
+                for f in (0, 1):       # each finger opens slowly, then pulls through the string and into the palm
+                    v = (u + f) / 2 % 1; k = (int(np.floor((u + f) / 2)) * 2 - f) % n; quiet = .25 if k % 8 in rest or k % 24 in (13, 21, 22) else 1
+                    a[f] = quiet * (-sm(v / .62) if v < .62 else -1 + 1.9 * sm((v - .62) / .20) if v < .82 else .9 * (1 - sm((v - .82) / .18)))
+                    shape[f] = [shape[f][0] + 15 * a[f], shape[f][1] + 21 * a[f]]
+            s, _ = ramp(t, [(start[k] % T, [-.012, .006, -.004, .013, .001][k % 5]) for k in range(m)], T, .18) if not still else (.0, 0)
+            pt = gp(float(s), g['strings'] + .001, g['strum'] + .006 * np.sin(2 * np.pi * t / T) * (not still)); turn = rot(G[:, 1], 2.5 * a[0] - 2.5 * a[1])
+            wr, fd, pn = picking(p, pt, turn, G, who, HOLDS[inst], False)
+        else:                # the forearm swings and turns all the time, the wrist follows it a little later
+            n = strokes(T, inst, mood); u = t * n / T; big = {'groove': .034, 'hype': .042}.get(mood, 0); x = late = up = 0.0
+            if big: x, up, hard = strum(u, n, mood, who); late = strum(u - .07, n, mood, who)[0]
+            pt = gp(.002 + big * x, g['strings'] - .001 - .006 * x * x - .020 * up, g['strum'] + .012 * x * big / .034 + .010 * np.sin(2 * np.pi * t / T) * (not still))
+            turn = rot(G[:, 1], (13 * late + 5 * x) * big / .034) @ rot(G @ np.array(PICK[who]), -9 * x); wr, fd, pn = picking(p, pt, turn, G, who, shape, True)
+        p.fist = pt; p.hanging = HANGING; p.clear_arm('R', wr, fd, pn, (-1, .1, -.6), solid=solid, want=18)
+        for f in range(4): p.flex('R', f + 1, *shape[f])
+        p.joints('R')
+        if bass: p.thumb_to('R', gp(-.032, g['face'] - .004, g['strum'] + .035), most=45)       # the thumb rests on the pickup
+        else: p.thumb_to('R', p.P['R_Tip1'] * .75 + p.P['R_Finger13'] * .25 + pn * .004, most=60)
     return p
 
 
@@ -425,17 +567,46 @@ BACK = {'R': (.12, 1), 'L': (.15, 1)}     # which way each stick comes from
 
 def beats(mood, n):
     """The drum part: for each hand (beat, drum, how high the stick comes from)."""
-    R, L, kick = [], [], []
+    R, L, kick = [], [], []; bars = n // 4
     for b in range(n):
-        q = b % 4; fill = b >= n - (2 if mood == 'hype' else 1); crash = b == 0 or (mood == 'hype' and b == n // 2 // 4 * 4)
-        if fill: R += [(b, 'tom', .13)] + ([(b + .5, 'tom', .11)] if b < n - 1 else []); L += [(b + .25, 'snare', .12), (b + .75, 'snare', .14)]
+        q = b % 4; bar = b // 4; last = bar == bars - 1; fill = (bar % 4 == 3 or last) and b % 4 >= (2 if mood == 'hype' or bar % 8 == 3 else 3); crash = q == 0 and bar % 4 == 0; kind = bar // 4 % 3
+        if fill and kind == 0: R += [(b, 'tom', .13)] + ([(b + .5, 'tom', .11)] if q < 3 else []); L += [(b + .25, 'snare', .12), (b + .75, 'snare', .14)]        # hand to hand
+        elif fill and kind == 1: R += [(b, 'tom', .16)] + ([(b + .5, 'tom', .12)] if q < 3 else []); L += [(b, 'snare', .20), (b + .5, 'snare', .16)]                   # both together
+        elif fill: R.append((b, 'tom', .20)); L += [(b + .5, 'snare', .22)]                                                                                         # room to breathe
         else:
-            R += [(b, 'ride' if crash else 'tom', .13 if crash else .15), (b + .5, 'tom', .08)]
-            if q in (1, 3): L.append((b, 'snare', .30 if mood == 'hype' else .24))
-            if q == 2: L.append((b + .25, 'snare', .06))
+            R += [(b, 'ride' if crash else 'tom', .17 if crash else (.15, .12, .17, .13)[(b * 7 + bar) % 4]), (b + .5, 'tom', (.08, .06, .09)[(b + bar) % 3])]
+            if q in (1, 3): L.append((b, 'snare', (.30 if mood == 'hype' else .24) + (.03, -.03, 0, .04)[bar % 4]))
+            if q == 2 and bar % 3 != 1: L.append((b + .25, 'snare', .06))
+            if q == 0 and bar % 3 == 2: L.append((b + .5, 'snare', .05))
         if q in (0, 2): kick.append(b)
-        if q == 2: kick.append(b + .5)
+        if (q == 2 and bar % 2 == 0) or (q == 3 and bar % 4 == 1): kick.append(b + .5)
     return R, L, kick
+
+
+ELBOWS = 45
+CROSS, INWARD, BUTT = 27, 16, .116      # the stick's angle across the palm, how far the palms look towards each other, how much stick is behind the fist
+IN_HAND = {'male': (.028, .028), 'female': (.028, .028)}        # where the stick passes under the first finger's root: how far along the finger, how far below it
+def round_stick(sk, s):
+    """A hand closed round a stick, worked out once: the stick crosses the palm from the heel of the hand and leaves between thumb and first finger.
+    Gives the wrist and the hand's axes in the stick's frame (along it, up, sideways), and how far each finger bends."""
+    key = (id(sk), s, 'stick')
+    if key not in _chord:
+        k = 1 if s == 'L' else -1; d, u = -Y, Z; pn = rot(d, INWARD * k) @ -u; pn = pn if pn[0] * k <= 0 else rot(d, -INWARD * k) @ -u; fd = max((rot(pn, a) @ d for a in (CROSS, -CROSS)), key=lambda v: v[0] * k); thumb = unit(d - fd * (d @ fd))
+        q = Pose(sk); i = SIDE[s] + 3; q.R[i] = frame(fd, pn) @ frame(REST[i], PALM_OUT[s]).T; q.P = {s + '_Hand': np.zeros(3)}
+        for f in range(4): q.flex(s, f + 1, 0, 0)
+        q.joints(s); knuckle = q.P[s + '_Finger11']; ahead, below = IN_HAND['female' if sk is SK['female'] else 'male']; hold = knuckle + fd * ahead + pn * below       # the point of the stick under the first finger's root
+        off = lambda v: np.linalg.norm(np.cross(v - hold, d)); bends = []
+        for f in range(1, 5):
+            best = None
+            for a in (range(28, 65, 4) if f == 1 else range(0, 96, 4)):       # the first finger bends evenly, as it does on a real stick
+                for c in (range(35, 76, 5) if f == 1 else range(10, 101, 5)):
+                    q.flex(s, f, a, c); q.joints(s); J = [q.P['%s_Finger%d%d' % (s, f, j)] for j in (1, 2, 3)] + [q.P['%s_Tip%d' % (s, f)]]; cost = 0
+                    for n, (v, w) in enumerate(zip(J, J[1:])):
+                        for t in (.15, .5, .85): r = off(v + (w - v) * t); cost += 6 * max(0, .0160 - r) + (max(0, r - .0175) * (1, 1, .8)[n])
+                    if best is None or cost < best[0]: best = (cost, a, c)
+            bends.append(best[1:]); q.worst = getattr(q, 'worst', []) + [round(best[0] * 1000, 1)]; q.flex(s, f, *best[1:])
+        _cost[key] = q.worst; q.joints(s); _chord[key] = (-hold, fd, pn, bends, hold + d * .030 + thumb * .011 + u * .006 - hold)
+    return _chord[key]
 
 
 def drummer(sk, sex, mood, i):
@@ -454,8 +625,10 @@ def drummer(sk, sex, mood, i):
     for s in 'RL':
         k = 1 if s == 'L' else -1; on, up = hands[s]; tip = on + Z * (.007 + up); back = BACK[s]
         flat = unit(np.array([back[0], back[1], 0])); fist = on + flat * STICK * .97 + Z * (.045 + .52 * up); d = unit(tip - fist); tip = fist + d * STICK
-        fd = rot(Z, k * 26) @ unit(np.array([d[0], d[1], d[2] * .6 - .05])); pn = unit(np.array([-k * .30, 0, -1.0]))       # the stick crosses the palm at an angle, out between thumb and first finger
-        p.clear_arm(s, fist - fd * .078 - pn * .026, fd, pn, (k * .8, .45, -.7)); p.fingers(s, (.60, .66, .70, .72)); p.joints(s); p.thumb_to(s, fist + d * .045 + Z * .004, most=50); p.tips[s] = (fist, tip)
+        side = unit(np.cross(d, Z)); S = np.stack([-side, -d, np.cross(side, d)], 1); wr, fd, pn, bends, pad = round_stick(sk, s)      # the stick's own frame: it never moves in the hand
+        p.clear_arm(s, fist + S @ wr, S @ fd, S @ pn, (k * .8, .45, -.7), want=ELBOWS)
+        for f in range(4): p.flex(s, f + 1, *bends[f])
+        p.joints(s); p.thumb_to(s, fist + S @ pad, most=55); p.tips[s] = (fist, tip)
     # feet: the right on the kick pedal, the left heel keeping time on the hat's
     near = min(min((b - k) % n, (k - b) % n) for k in kicks); kick = 0 if still else 1 - sm(min(near / .28, 1)); heel = 0 if still else (1 + np.cos(2 * np.pi * b)) / 2
     for s, x, y, pit in (('L', .31, -.41, 4 + 7 * (1 - heel)), ('R', -.07, -.48, 13 - 12 * kick)):
@@ -500,7 +673,7 @@ def add(name, body, fn): CLIPS[name] = fn; LONG[name] = body
 for who in ('jason', 'lucia'):
     for inst in ('guitar', 'bass'):
         for mood in ('groove', 'hype', 'miss', 'win', 'lose', 'ready'):
-            add('fest-%s-%s-%s' % (who, inst, mood), {'miss': 'miss', 'ready': None, 'lose': 'lose'}.get(mood, who + '-' + mood), lambda i, w=who, n=inst, m=mood: player(SK[SEX[w]], w, n, m, i))
+            add('fest-%s-%s-%s' % (who, inst, mood), {'miss': 'miss', 'ready': None, 'lose': 'lose', 'win': who + '-win'}.get(mood, '%s-%s-%s' % (who, inst, mood)), lambda i, w=who, n=inst, m=mood: player(SK[SEX[w]], w, n, m, i))
 for sex in ('male', 'female'):
     for mood in ('groove', 'hype', 'ready'):
         for what, fn in (('drums', drummer), ('keys', keys)): add('fest-%s-%s-%s' % (sex, what, mood), None if mood == 'ready' else '%s-%s-%s' % (sex, what, mood), lambda i, s=sex, m=mood, f=fn: f(SK[s], s, m, i))
@@ -526,9 +699,9 @@ def frames(name):
     Pose.swing = best; F = [fn(i) for i in range(n)] if body else [fn(0)] * n
     if body and 'R' in best and max(p.deep for p in F) > .008:       # an arm that touches something now and then: let its elbow give way, smoothly
         for s in 'LR':
-            a = []
-            for i in range(n): Pose.swing = {k: float(np.broadcast_to(v, n)[i]) for k, v in best.items()}; Pose.swing[s] = (Pose.swing[s],); a.append(fn(i).chosen[s])
-            w = np.exp(-.5 * (np.arange(-9, 10) / 3.5) ** 2); a = np.array(a, float); best[s] = np.convolve(np.r_[a[-9:], a, a[:9]], w / w.sum(), 'valid')
+            a = []; some = range(0, n, 3 if n > 400 else 1)      # every third picture will do: it is smoothed anyway
+            for i in some: Pose.swing = {k: float(np.broadcast_to(v, n)[i]) for k, v in best.items()}; Pose.swing[s] = (Pose.swing[s],); a.append(fn(i).chosen[s])
+            k = 9 if n <= 400 else 24; w = np.exp(-.5 * (np.arange(-k, k + 1) / (k / 2.6)) ** 2); a = np.interp(np.arange(n), list(some) + [n], np.array(a + a[:1], float)); best[s] = np.convolve(np.r_[a[-k:], a, a[:k]], w / w.sum(), 'valid')
         F = []
         for i in range(n): Pose.swing = {s: float(best[s][i]) for s in 'LR'}; F.append(fn(i))
     Pose.swing = {}; return F

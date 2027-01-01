@@ -1468,7 +1468,7 @@ int main(int argc, char** argv)
                 const Pose3 g = frame_of(id), p = frame_of(1);
                 const V3 l = g.local(p.at(bone_of(1, g_bone_ids[5]))), r = g.local(p.at(bone_of(1, g_bone_ids[6])));
                 std::printf("seen from the guitar: left hand %.3f %.3f %.3f, right hand %.3f %.3f %.3f\n", l[0], l[1], l[2], r[0], r[1], r[2]);
-                hands = std::max({std::abs(l[0] - .091), std::abs(l[1] - .032), std::abs(l[2] - .151), std::abs(r[0] + .076), std::abs(r[1] + .117), std::abs(r[2] + .204)});
+                hands = std::max({std::abs(l[0] - .091), std::abs(l[1] - .032), std::abs(l[2] - .151), std::abs(r[0] + .082), std::abs(r[1] + .095), std::abs(r[2] + .235)});
             }
             if (t.model == 0xE1AECC0D44E2ED40ull) {
                 ++decks;

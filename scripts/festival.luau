@@ -410,7 +410,7 @@ end
 local pose = { ready = false, version = "?", trouble = {} :: { string } }
 -- What someone does: "player", "partner", "drums", "keys", "clap" (a movement of ours) or "cheer" (the game's own).
 -- `extra`: spawned by this script, so deleted afterwards. `body`: the first part of their movements' names.
-type Actor = { h: string, role: string, extra: boolean, body: string, flags: { [number]: boolean }, since: number, checked: boolean, playing: boolean?, sole: number?, feet_at: number?, tries: number? }
+type Actor = { h: string, role: string, extra: boolean, body: string, flags: { [number]: boolean }, since: number, checked: boolean, playing: boolean?, sole: number?, feet_at: number?, tries: number?, due: number?, next: string? }
 local actors: { Actor } = {}
 
 -- Is the game paused? The menu can stand open while scripts run on, so several signs are asked. Each of them counts
@@ -461,7 +461,7 @@ local function pose_cmd(msg: { [string]: string })
     pcall(vise.events.emit, "vi_emotes:pose", msg)
 end
 
--- Our own movements (clips/make_clips.py): captured bodies, 5 to 13 seconds long, at their own natural speed. They do not
+-- Our own movements (clips/make_clips.py): captured bodies, about 30 seconds long while they play on, at their own natural speed. They do not
 -- follow the song's tempo. "ready" stands still with both hands on the instrument, to put it there.
 local MOOD_OF = { groove = "groove", hype = "hype", miss = "ready", win = "hype", lose = "ready", ready = "ready" } -- for the two at the back
 local function clip_of(a: Actor, mood: string): string
@@ -472,18 +472,33 @@ local function clip_of(a: Actor, mood: string): string
     end
     return a.body .. "-" .. MOOD_OF[mood]
 end
--- Everyone changes in the same frame. `only`: just this role. `new`: just those who do nothing yet.
+function real.move(a: Actor, mood: string)
+    a.playing, a.due, a.next = true, nil, nil
+    if a.role == "player" then
+        pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), blend = "0.45" })
+    else
+        -- "sync" gives everyone a place of their own. Without it they all take the player's, and only the last one moves.
+        -- No "sync_clip": the movements are not equally long, so each keeps its own time.
+        pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), sync = "1", fixed_facing = "1", blend = "0.45" })
+    end
+end
+-- `only`: just this role. `new`: just those who do nothing yet.
+-- While the song goes on you change on the bar line and the others each a moment later: people do not move as one.
 local function play_all(mood: string, only: string?, new: boolean?)
     for _, a in ipairs(actors) do
         if a.role ~= "cheer" and (not only or a.role == only) and not ((new or a.role == "clap") and a.playing) then
-            a.playing = true
-            if a.role == "player" then
-                pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), blend = "0.45" })
+            if a.playing and a.role ~= "player" and a.role ~= "clap" and (mood == "groove" or mood == "hype") then
+                a.due, a.next = clock() + 0.1 + 0.8 * math.random(), mood
             else
-                -- "sync" gives everyone a place of their own. Without it they all take the player's, and only the last one moves.
-                -- No "sync_clip": the movements are not equally long, so each keeps its own time.
-                pose_cmd({ cmd = "play", clip = clip_of(a, mood), ped = hex(a.h), sync = "1", fixed_facing = "1", blend = "0.45" })
+                real.move(a, mood)
             end
+        end
+    end
+end
+function real.late_ones()
+    for _, a in ipairs(actors) do
+        if a.due and a.next and clock() >= a.due then
+            real.move(a, a.next)
         end
     end
 end
@@ -1960,6 +1975,7 @@ local show_now = new_show()
 
 local function direct(now: number)
     local s, g = show_now, game
+    real.late_ones()
     if g.stumble then
         g.stumble = false
         if now >= s.next_stumble then

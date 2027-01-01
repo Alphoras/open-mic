@@ -95,6 +95,11 @@ LOOPS = {
     'female-keys-groove': ('music_mediumbeat@loop@high', 'loop_04', 'male'), 'female-keys-hype': ('music_very_upbeat@loop@high', 'loop_05', 'male'),
     'male-clap': ('music_upbeat@loop@high', 'loop_05', 'male'), 'female-clap': ('music_very_upbeat@loop@medium', 'loop_05', 'male'),
 }
+# The calmer ones, for people listening to music with their feet where they are: make_clips.py chains several of them into one long movement
+MUSIC = {'downbeat@loop@high': (1, 4, 5, 6), 'downbeat@loop@medium': (1, 2, 5, 7), 'mediumbeat@loop@high': (1, 3, 4, 5, 6, 9), 'mediumbeat@loop@low': (1, 3, 5, 6), 'mediumbeat@loop@medium': (1, 2, 3, 5, 10, 11),
+         'upbeat@loop@high': (3, 4, 5), 'upbeat@loop@low': (2, 3, 4), 'upbeat@loop@medium': (2, 3, 4), 'very_upbeat@loop@high': (2, 3, 4, 5), 'very_upbeat@loop@low': (3, 4, 6), 'very_upbeat@loop@medium': (2, 5, 6)}
+for _f, _which in MUSIC.items():
+    for _n in _which: LOOPS['%s-%d' % (_f.replace('@loop@', '-'), _n)] = ('music_' + _f, 'loop_%02d' % _n, 'male')
 TRUNK = ['Pelvis', 'Spine_Root'] + ['Spine%d' % i for i in range(7)] + ['Neck0', 'Neck2', 'Head']
 
 
@@ -104,16 +109,24 @@ def load(name, _kept={}):
     return {k: _kept['%s/%s' % (name, k)] for k in ('turn', 'hips', 'ankle', 'knee')}
 
 
-if __name__ == '__main__':      # python mocap.py FOLDER: takes the loops above out of exported dictionaries
-    import sys
-    out, files = {}, {}
-    for name, (f, clip, sex) in LOOPS.items():
-        if f not in files: files[f] = read(os.path.join(sys.argv[1], f + '.xml'))
-        D, P = body(merge(files[f][0][clip], files[f][1]), sex); r = lambda k: SK[sex]['SKEL_' + k][:, 3]; n = len(P['Head']) - 1      # the last row is the first again
+def take(job):
+    """The loops above that lie in one exported dictionary."""
+    path, f = job; clips, anims = read(path); out = {}
+    for name, (g, clip, sex) in LOOPS.items():
+        if g != f: continue
+        D, P = body(merge(clips[clip], anims), sex); r = lambda k: SK[sex]['SKEL_' + k][:, 3]; n = len(P['Head']) - 1      # the last row is the first again
         mid = (P['L_Foot'] + P['R_Foot'])[:n].mean(0) / 2 * [1, 1, 0]; leg = np.linalg.norm(r('L_Thigh') - r('L_Calf')) + np.linalg.norm(r('L_Calf') - r('L_Foot'))
         out[name + '/turn'] = np.stack([D[k][:n] for k in TRUNK + ['L_Foot', 'R_Foot']], 1).astype('f4')
         out[name + '/hips'] = ((P['Pelvis'][:n] - mid - r('Pelvis')) / leg).astype('f4')         # in leg lengths, so another body can use it
         out[name + '/ankle'] = np.stack([(P[s + '_Foot'][:n] - mid - r(s + '_Foot')) / leg for s in 'LR'], 1).astype('f4')
         k = np.stack([P[s + '_Calf'][:n] - (P[s + '_Thigh'][:n] + P[s + '_Foot'][:n]) / 2 for s in 'LR'], 1); out[name + '/knee'] = k.astype('f4')
-        print('%-20s %5.1f s' % (name, n / 30))
-    np.savez_compressed(os.path.join(HERE, 'body_loops.npz'), **out)
+    return out
+
+
+if __name__ == '__main__':      # python mocap.py FOLDER: takes the loops above out of exported dictionaries
+    import sys
+    from concurrent.futures import ProcessPoolExecutor
+    out = {}
+    with ProcessPoolExecutor(8) as pool:
+        for got in pool.map(take, [(os.path.join(sys.argv[1], f + '.xml'), f) for f in dict.fromkeys(v[0] for v in LOOPS.values())]): out.update(got)
+    print(len(out) // 4, 'loops of', len(LOOPS)); np.savez_compressed(os.path.join(HERE, 'body_loops.npz'), **out)
