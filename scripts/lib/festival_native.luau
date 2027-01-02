@@ -1,7 +1,8 @@
 -- The game's own prompt at the bottom right ("PLAY OPEN MIC"), through VISE.
 local Native = {}
+local tr = require("festival_locale")
 
-function Native.new(say: (string) -> ()): any
+function Native.new(say: (string) -> (), call: any): any
     local N = { prompt_works = vise.gameui ~= nil and vise.gameui.prompt ~= nil, up = false, still = true }
     local clock = vise.time.clock
     local shown, failed, again_at = nil :: any, 0, 0.0
@@ -17,8 +18,8 @@ function Native.new(say: (string) -> ()): any
             vise.native.call("HUD::_UI_PROMPT_SET_VISIBLE", "i32,b->", id, true)
         end },
         { "allowing its kind", function(_: number)
-            vise.native.call("HUD::_UI_PROMPT_ALLOW_PROMPT_TYPE", "i32,b->", 7, true)
-            vise.native.call("HUD::_UI_PROMPT_ALLOW_PROMPT_TYPE", "i32,b->", 17, true)
+            call("HUD::_UI_PROMPT_ALLOW_PROMPT_TYPE", "i32,b->", 7, true)
+            call("HUD::_UI_PROMPT_ALLOW_PROMPT_TYPE", "i32,b->", 17, true)
         end },
     }
     local helped, state_said = 0, ""
@@ -66,7 +67,7 @@ function Native.new(say: (string) -> ()): any
                 return false
             end
             again_at = clock() + 1
-            local ok, id, why = pcall(vise.gameui.prompt, "PLAY OPEN MIC")
+            local ok, id, why = pcall(vise.gameui.prompt, tr("PLAY OPEN MIC"))
             if ok and type(id) == "number" then
                 shown, was_up, N.up = id, false, true
                 if failed >= 0 then

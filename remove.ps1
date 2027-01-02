@@ -1,11 +1,14 @@
 # Takes Festival out of a build again: only the files install.ps1 put there, and its saved timing and best score.
-param([string]$Bin = $env:OPENMIC_BIN)
+param([string]$Bin = $env:OPENMIC_BIN, [switch]$Kerosene)
 $ErrorActionPreference = 'Stop'
+if ($Kerosene -and -not $Bin) { throw 'Use -Bin <the folder containing Kerosene.asi>.' }
 if (-not $Bin) { throw 'Say which build: -Bin <the folder that has vise_core.dll>. Or put it in the environment variable OPENMIC_BIN.' }
 . "$PSScriptRoot\festival-files.ps1"
 $Bin = (Resolve-Path -LiteralPath $Bin).Path.TrimEnd('\')
 Assert-FestivalTarget $Bin
 $manifest = Get-FestivalManifest $Bin
+$lock = if ($Kerosene) { Lock-FestivalTarget $Bin }
+try {
 if (-not (Test-Path -LiteralPath $manifest)) { "Festival is not installed in $Bin."; return }
 $kept = @()
 foreach ($f in (Get-Content -Raw $manifest | ConvertFrom-Json).files) {
@@ -17,7 +20,7 @@ foreach ($f in (Get-Content -Raw $manifest | ConvertFrom-Json).files) {
 }
 foreach ($d in 'festival.json', 'festival_test.json', 'festival_radio.txt') { # written by our own scripts
     $data = Join-Path $Bin "scripts\.data\$d"
-    if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data }
+    if (-not $Kerosene -and (Test-Path -LiteralPath $data)) { Remove-Item -LiteralPath $data }
 }
 Get-ChildItem -LiteralPath (Join-Path $Bin 'scripts\vi_emotes\poses') -Filter 'fest-now-*.vian' -ErrorAction SilentlyContinue | Remove-Item # made by our plugin for the last songs
 $songs = Join-Path $Bin 'scripts\festival\songs'
@@ -29,3 +32,6 @@ foreach ($d in $folders + 'scripts\festival\songs' + 'scripts\festival\ui' + 'sc
 Remove-Item -LiteralPath $manifest
 if ($kept) { Write-Warning "Left in place because they were edited after installing: $($kept -join ', ')" }
 "Festival is removed from $Bin."
+} finally {
+    if ($lock) { $lock.Dispose() }
+}

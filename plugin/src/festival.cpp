@@ -1,6 +1,7 @@
 // festival.asi: the VISE plugin behind the Festival mod. It plays the song, knows exactly
-// where in it we are, and stamps button presses with song time. Everything you see (dances,
-// cameras, highway, score) is in the Luau scripts. It also puts the band's movements for a song together (moves.h).
+// where in it we are, and stamps button presses with song time. Luau runs the show and scores it.
+// On Kerosene the scrolling notes can follow the audio independently of script ticks.
+// The plugin also assembles the band's movements for each song (moves.h).
 //
 // Scripts talk to it over VISE's event bus:
 //   emit "festival:cmd" { cmd = ... }     hello | load path | play from | pause on | stop |
@@ -19,6 +20,9 @@
 #include "input_poller.h"
 #include "moves.h"
 #include "radio_songs.h"
+#ifdef OPENMIC_KEROSENE
+#include "note_layer.h"
+#endif
 
 #include <atomic>
 #include <cstddef>
@@ -39,6 +43,9 @@ using festival::InputPoller;
 const vise_host_api_v1* g_host = nullptr;
 vise_handle_t g_sub{};
 AudioEngine* g_audio = nullptr;
+#ifdef OPENMIC_KEROSENE
+festival::NoteLayer g_notes;
+#endif
 InputPoller* g_input = nullptr;
 festival::RadioSongs* g_radio = nullptr;
 std::filesystem::path g_scripts;
@@ -276,6 +283,7 @@ void make_moves(const std::map<std::string, std::string>& m)
 
 void send_state(const char* kind, bool bands = false)
 {
+    const double sampled = festival::qpc_seconds();
     const auto i = g_audio->info();
     std::string load_state, load_error, load_path, moves;
     {
@@ -289,11 +297,14 @@ void send_state(const char* kind, bool bands = false)
     std::snprintf(head, sizeof(head),
                   "{\"kind\":\"%s\",\"version\":\"%s\",\"device\":%s,\"playing\":%s,\"pos\":%.6f,\"length\":%.3f,"
                   "\"buffer_ms\":%.2f,\"noise_ms\":%.3f,\"underruns\":%u,\"reopens\":%u,\"poll_gap_ms\":%.2f,"
-                  "\"pad\":\"%s\",\"load\":\"%s\",\"held\":%s,\"held_pos\":%.6f,",
+                  "\"pad\":\"%s\",\"load\":\"%s\",\"held\":%s,\"held_pos\":%.6f,\"sampled\":%.6f,",
                   kind, kVersion, i.device_ok ? "true" : "false", i.playing ? "true" : "false", i.position, i.length,
                   i.buffer_ms, i.clock_noise_ms, i.underruns, i.reopens, g_input->poll_gap_ms(), g_input->pad_kind(),
-                  load_state.c_str(), g_held ? "true" : "false", g_held_pos.load());
+                  load_state.c_str(), g_held ? "true" : "false", g_held_pos.load(), sampled);
     std::string out = head;
+#ifdef OPENMIC_KEROSENE
+    out += g_notes.status(sampled);
+#endif
     out += moves;
     out += "\"path\":\"" + escape(load_path) + "\",\"error\":\"" + escape(load_error) + "\",";
     if (std::array<float, 32> bars; bands && i.playing && g_audio->bars(i.position, bars)) {
@@ -343,6 +354,17 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t payload)
     try {
         const auto m = parse_flat({payload.data, payload.len});
         const std::string cmd = word(m, "cmd");
+#ifdef OPENMIC_KEROSENE
+        if (cmd == "highway") {
+            g_notes.publish(word(m, "data"), truthy(m, "active"), [](double t, double& pos) {
+                return !g_held && g_audio->song_time_at(t, pos);
+            });
+            return;
+        }
+        if (cmd == "play" || cmd == "pause" || cmd == "stop" || cmd == "load" || cmd == "hello" || cmd == "hideNotes")
+            g_notes.clear();
+        if (cmd == "hideNotes") return;
+#endif
         if (cmd == "poll") {
             g_last_poll = festival::qpc_seconds();
             send_state("poll", truthy(m, "bands"));
@@ -422,7 +444,12 @@ std::filesystem::path scripts_folder()
                        reinterpret_cast<LPCWSTR>(&scripts_folder), &self);
     std::wstring buf(1024, L'\0');
     buf.resize(GetModuleFileNameW(self, buf.data(), static_cast<DWORD>(buf.size())));
-    return std::filesystem::path(buf).parent_path().parent_path() / "scripts"; // <bin>\plugins\festival.asi
+    const auto folder = std::filesystem::path(buf).parent_path();
+#ifdef OPENMIC_KEROSENE
+    return folder / "scripts"; // ViceHook loads festival.asi beside Kerosene.asi
+#else
+    return folder.parent_path() / "scripts"; // <bin>\plugins\festival.asi
+#endif
 }
 
 } // namespace
@@ -510,6 +537,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     if (host && vise_handle_valid(g_sub))
         host->unsubscribe_event(host->ctx, g_sub);
     g_sub = {};
+#ifdef OPENMIC_KEROSENE
+    g_notes.shutdown();
+#endif
     if (g_loader.joinable())
         g_loader.join();
     if (g_crowd_loader.joinable())

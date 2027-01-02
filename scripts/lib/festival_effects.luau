@@ -186,6 +186,7 @@ function M.over(r: any, g: any, t: number, level: number)
     local h = r.h
     begin(r, g, t, level)
     for l = 1, 4 do
+        if r.nativeHits then break end -- the overlay already draws the bursts and held glows
         local c, x = r.colours[l], r.lane_x(l, 1)
         if g.holding[l] then
             local k = 1 + 0.06 * math.sin(t * 24)

@@ -1,6 +1,7 @@
 -- What you read while you play, beside the notes: how far the song is, the way to the next star, accuracy, how early or
 -- late you hit, and how you do against your own best. festival.luau feeds it; nothing here calls the game.
 local Meters = {}
+local tr = require("festival_locale")
 local clock = vise.time.clock
 local WHITE, SOFT, GOLD = { 1, 1, 1 }, { 0.82, 0.80, 0.92 }, { 1.0, 0.80, 0.25 }
 local GREEN, RED, BLUE = { 0.45, 1.00, 0.55 }, { 1.0, 0.42, 0.42 }, { 0.30, 0.85, 1.00 }
@@ -56,7 +57,7 @@ function Meters.new(c: any): any
         local bw, bh = h * 0.44, h * 0.008
         local x, y = cx - bw / 2, h * 0.060
         local share = math.clamp(now / length, 0, 1)
-        text(cx, h * 0.022, if #title > 60 then string.sub(title, 1, 58) .. ".." else title, h * 0.024, WHITE, 0.95, 2, 1)
+        text(cx, h * 0.022, if (utf8.len(title) or 0) > 60 then string.sub(title, 1, (utf8.offset(title, 59) :: number) - 1) .. ".." else title, h * 0.024, WHITE, 0.95, 2, 1)
         rect(x - 2, y - 2, bw + 4, bh + 4, 0, 0, 0, 0.55, bh / 2 + 2)
         rect(x, y, bw, bh, 1, 1, 1, 0.25, bh / 2)
         rect(x, y, math.max(bh, bw * share), bh, col[1], col[2], col[3], 1, bh / 2)
@@ -90,7 +91,7 @@ function Meters.new(c: any): any
         end
         bar(x, y, bw, bh, g.energy, p.over, blink)
         rect(x + bw * p.from - 1.5, y - h * 0.003, 3, bh + h * 0.006, 1, 1, 1, 0.9) -- from here on it can be started
-        text(right, y + h * 0.016, if g.over then "OVERDRIVE" elseif ready then "Overdrive: press " .. p.button else "Overdrive", h * 0.023,
+        text(right, y + h * 0.016, if g.over then tr("OVERDRIVE") elseif ready then tr("Overdrive: press ") .. p.button else tr("Overdrive"), h * 0.023,
             if g.over or ready then p.over else WHITE, if g.over or ready then blink else 0.9, if g.over or ready then 2 else 1, 2)
     end
 
@@ -99,7 +100,7 @@ function Meters.new(c: any): any
         local t = clock()
         text(x, strike - h * 0.180, commas(g.score), h * 0.050, WHITE, 1, 2, 0)
         local acc = M.accuracy(g.counts)
-        text(x, strike - h * 0.122, (if acc then string.format("%.1f%%", acc * 100) else "") .. (if g.streak >= 2 then "     " .. g.streak .. " in a row" else " "), h * 0.022, SOFT, 0.95, 1, 0)
+        text(x, strike - h * 0.122, (if acc then string.format("%.1f%%", acc * 100) else "") .. (if g.streak >= 2 then "     " .. g.streak .. tr(" in a row") else " "), h * 0.022, SOFT, 0.95, 1, 0)
         local pop = math.max(0, 1 - (t - g.star_at) * 2)
         for i = 1, 5 do
             star(x + h * (0.014 + 0.032 * (i - 1)), strike - h * 0.070, h * (0.013 + (if i == got then 0.010 * pop else 0)), if i <= got then GOLD else WHITE, if i <= got then 1 else 0.22)
@@ -108,10 +109,10 @@ function Meters.new(c: any): any
         local from, to = (shares[got] or 0) * most, (shares[got + 1] or 1) * most
         local part = if got >= #shares then 1 else math.clamp((g.score - from) / math.max(1, to - from), 0, 1)
         bar(x, y, bw, bh, part, GOLD, 1)
-        text(x, y + h * 0.016, if got >= #shares then "All five stars" else string.format("%s to star %d", commas(math.ceil(to - g.score)), got + 1), h * 0.023, WHITE, 0.9, 1, 0)
+        text(x, y + h * 0.016, if got >= #shares then tr("All five stars") else string.format(tr("%s to star %d"), commas(math.ceil(to - g.score)), got + 1), h * 0.023, WHITE, 0.9, 1, 0)
         local ahead = M.ahead(g, share)
         if ahead then
-            text(x, y + h * 0.046, (if ahead >= 0 then "+" else "-") .. commas(math.abs(ahead)) .. " on your best", h * 0.022, if ahead >= 0 then GREEN else RED, 0.9, 1, 0)
+            text(x, y + h * 0.046, (if ahead >= 0 then "+" else "-") .. commas(math.abs(ahead)) .. tr(" on your best"), h * 0.022, if ahead >= 0 then GREEN else RED, 0.9, 1, 0)
         end
     end
 
@@ -139,8 +140,8 @@ function Meters.new(c: any): any
             local s = h * 0.008
             rect(cx + half * math.clamp(sum / n / reach, -1, 1) - s / 2, y - h * 0.020, s, s, 1, 1, 1, 0.95, s / 2)
         end
-        text(cx - half - h * 0.010, y - h * 0.012, "early", h * 0.020, SOFT, 0.85, 1, 2)
-        text(cx + half + h * 0.010, y - h * 0.012, "late", h * 0.020, SOFT, 0.85, 1, 0)
+        text(cx - half - h * 0.010, y - h * 0.012, tr("early"), h * 0.020, SOFT, 0.85, 1, 2)
+        text(cx + half + h * 0.010, y - h * 0.012, tr("late"), h * 0.020, SOFT, 0.85, 1, 0)
     end
     function M.mark(g: any, off: number)
         table.insert(g.marks, { off = off, at = clock() })

@@ -510,7 +510,7 @@ function Stage.new(ctx: any)
                 local ok, state, h = call("VISE::_CREATE_RESULT", "u32->i32,h", q.id)
                 if ok and state == 2 and ctx.exists(h) then
                     table.remove(S.asked, i)
-                    call("VISE::_CREATE_RELEASE", "u32->b", q.id)
+                    ctx.release(q.id, true)
                     if S.open then
                         came(q, h)
                     else
@@ -519,7 +519,7 @@ function Stage.new(ctx: any)
                 elseif not ok or state == 0 or state == 3 or clock() - q.at > GIVE_UP then
                     table.insert(S.lost, q.item.names[1] .. " (did not come)")
                     table.remove(S.asked, i)
-                    call("VISE::_CREATE_RELEASE", "u32->b", q.id)
+                    ctx.release(q.id, false)
                 end
             end
         end
