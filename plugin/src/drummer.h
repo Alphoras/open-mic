@@ -102,8 +102,10 @@ struct Way {
     double left, back; // how much the metal or the skin rises there for every metre to the left and to the back: no hit is exactly on the spot
 };
 inline constexpr Way kWays[2][kSpots] = {{{.355, -.800, .6966, -.10, -.002, -10, -30, .123, -.218}, {}, {}, {.565, -.653, .7433, -.34, -.017, 22, -45, .128, .091}, {.505, -.755, 1.041, -.04, -.030, 32, -50, .212, -.483}},
-                                         {{.255, -.688, .6599, -1.07, .038, 28, 33, .124, -.219}, {-.359, -.778, .6262, .03, .040, 27, -21, -.091, -.085}, {-.484, -.775, .9054, .12, -.030, 26, -43, -.510, -.221}, {}, {}}};
-inline constexpr double kTip = .005; // the middle of the tip over what it hits
+                                         {{.255, -.688, .6599, -1.07, .038, 28, 33, .124, -.219}, {-.359, -.778, .6262, .03, .040, 27, -21, -.091, -.085}, {-.545, -.765, .9092, .10, .010, 35, -43, -.494, -.258}, {}, {}}};
+// The ride is 2.5 cm lower than its metal: measured in the game, the tip stays that much higher there than in the clip (vise.log, "big cymbal")
+inline constexpr Way kHisRide = {-.545, -.765, .9092, -.05, .010, 35, -20, -.494, -.258}; // longer arms: with hers his wrist would be hooked
+inline constexpr double kTip = -.001; // the middle of the tip over what it hits
 inline constexpr double kStick = .29;
 
 inline Quat axes(const Vec& a, const Vec& b, const Vec& c) // a turn from its three columns
@@ -183,7 +185,7 @@ struct Stroke3 { // one hand just now
     Vec on;
     double up = 0, lead = 0, lie = 0, rise = 0, tilt = 0, swing = 0, elbow = 0, shoulder = 0, down = 0, back = 0, inward = 0, idle = 0;
 };
-inline Stroke3 stroke_at(const std::vector<Hit>& H, int hand, double t)
+inline Stroke3 stroke_at(const std::vector<Hit>& H, int hand, double t, bool his)
 {
     Stroke3 o;
     const int first = hand == 0 ? AtHat : AtRide;
@@ -192,7 +194,8 @@ inline Stroke3 stroke_at(const std::vector<Hit>& H, int hand, double t)
     const double gap = std::max(z.t - a.t, .02), u = t - a.t, then = next != H.end() && next + 1 != H.end() ? (next + 1)->t - z.t : 5, then_high = next != H.end() && next + 1 != H.end() ? (next + 1)->high : .1;
     const auto high = [&](double ahead) { return u + ahead < gap ? stick_height(u + ahead, gap, z.high, a.high) : stick_height(u + ahead - gap, std::max(then, .02), then_high, z.high); };
     const double fall = std::min(.10, .2 * gap), start = gap > .75 ? std::max(.05, gap - fall - .60) : .05 * gap, w = smooth((u - start) / std::max(gap - fall - start, .03));
-    const Way &p = kWays[hand][a.at], &q = kWays[hand][z.at];
+    const auto way = [&](int at) -> const Way& { return his && hand == 1 && at == AtRide ? kHisRide : kWays[hand][at]; };
+    const Way &p = way(a.at), &q = way(z.at);
     // Nothing to hit for a while: down into the lap, and up again in time
     if (gap > 4)
         o.idle = smooth((u - 1.1) / 1.2) * (1 - smooth((t - z.t + 1.7) / 1.1));
@@ -227,7 +230,7 @@ inline void drum(Body& body, const Drums& d, const Sitting& who, double t, doubl
     auto& turn = body.turn;
     const auto was = turn;
     const Quat sway = was[Spine6], gaze = was[Head];
-    const std::array<Stroke3, 2> S{stroke_at(d.hands[0], 0, t), stroke_at(d.hands[1], 1, t)};
+    const std::array<Stroke3, 2> S{stroke_at(d.hands[0], 0, t, &who == &kHimSits), stroke_at(d.hands[1], 1, t, &who == &kHimSits)};
     // What the body does: into the snare, towards a crash, over to the hi-hat or the ride
     double snare = 0, left_crash = 0, right_crash = 0, kick = 0, lift = 0, down = 0;
     for (int s = 0; s < 2; ++s)
@@ -253,8 +256,8 @@ inline void drum(Body& body, const Drums& d, const Sitting& who, double t, doubl
         ride += ((on ? 1 : 0) - ride) * w;
     }
     const double apart = S[0].shoulder - S[1].shoulder, hit = S[0].down - S[1].down, slow = std::sin(kPi * beat / 2 + .4) * (.75 + .25 * std::sin(beat * .21));
-    const double roll = -8 * apart + 8 * hit + 5 * slow, yaw = -5 * apart + 7 * hit + 2.2 * std::sin(kPi * beat / 4 + 1);
-    const Quat chest = (about(kUp, -8 * right_crash + 8 * left_crash + 4 * (1 - ride) - 9 * ride - yaw) * about(kBack, roll) * sway * about(kLeft, 6 + 6 * snare + 2.2 * kick + 5 * (left_crash + right_crash) - 3.5 * std::max(S[0].shoulder, S[1].shoulder))).unit();
+    const double roll = -1.5 * apart + 1.5 * hit + 1.6 * slow, yaw = -1.5 * apart + 2 * hit + 1.3 * std::sin(kPi * beat / 4 + 1);
+    const Quat chest = (about(kUp, -7 * right_crash + 7 * left_crash + 3 * (1 - ride) - 7 * ride - yaw) * about(kBack, roll) * sway * about(kLeft, 6 + 3.2 * snare + 1.4 * kick + 4 * (left_crash + right_crash) - 2 * std::max(S[0].shoulder, S[1].shoulder))).unit();
     const Quat head = (about(kUp, -16 * right_crash + 14 * left_crash + 7 * (1 - ride) - 3 * ride - .4 * yaw) * about(kBack, .35 * roll) * gaze * about(kLeft, 8 + 5 * snare - 4 * (left_crash + right_crash))).unit();
     const Quat pelvis = (about(kLeft, -3) * about(kBack, .22 * roll) * about(kLeft, 3) * was[0]).unit();
     body.root[0] += static_cast<float>(.010 * slow + .006 * hit);

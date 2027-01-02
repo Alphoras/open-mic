@@ -29,16 +29,17 @@ struct Stand { // how the weight is on the feet from `t` on: metres to the left 
     double t = 0, takes = 1, side = 0, back = 0, yaw = 0, roll = 0;
 };
 struct Habits {
-    Drift yaw, pitch, roll, head_yaw, head_pitch, nod, half, sway;
+    Drift yaw, pitch, roll, head_yaw, head_pitch, nod, half, sway, go_side, go_back, tilt, tip;
+    double reach = 1; // how far somebody goes: 1 is a small step of the weight
     std::vector<Stand> stands;
-    Habits(Chance g, double from, double to) : yaw(g), pitch(g), roll(g), head_yaw(g), head_pitch(g), nod(g), half(g), sway(g)
+    Habits(Chance g, double from, double to, double reach_ = 1) : yaw(g), pitch(g), roll(g), head_yaw(g), head_pitch(g), nod(g), half(g), sway(g), go_side(g), go_back(g), tilt(g), tip(g), reach(reach_)
     {
         stands.push_back({from - 99, 1, 0, 0, 0, 0});
         int on = g.whole(2) ? 1 : -1;
         for (double t = from + g.real(1, 5); t < to;) {
             on = g.real(0, 1) < .8 ? -on : on; // mostly to the other foot
             const double much = g.real(.35, 1);
-            stands.push_back({t, g.real(.8, 1.7), .034 * on * much, g.real(-.016, .016), g.real(-6, 6), -2.6 * on * much});
+            stands.push_back({t, g.real(.8, 1.7), .034 * reach * on * much, g.real(-.022, .022) * reach, g.real(-7, 7) * reach, -2.6 * std::min(reach, 1.5) * on * much});
             t += g.real(0, 1) < .3 ? g.real(2.2, 4) : g.real(5, 13);
         }
     }
@@ -60,7 +61,7 @@ inline void shift_weight(Body& body, const Stand& s, const Bones& bones, const s
 {
     auto& turn = body.turn;
     const Quat q = (about(kUp, s.yaw) * about(kBack, s.roll)).unit(), pelvis = turn[0];
-    const Vec go{s.side, s.back, -.004 - .10 * std::abs(s.side)};
+    const Vec go{s.side, s.back, -.004 - .10 * std::abs(s.side) - 1.1 * s.side * s.side - .8 * s.back * s.back};
     for (const int thigh : {static_cast<int>(LThigh), static_cast<int>(RThigh)}) {
         const bool left = thigh == LThigh;
         const auto& l = left ? bones.left_leg : bones.right_leg;
@@ -104,7 +105,7 @@ inline Vec hands_of(const Body& body, const Sitting& who, const Bones& bones, co
 }
 
 struct Look {
-    double at = 0, yaw = 0, pitch = 0, much = 0, takes = .5; // seconds; degrees to the left and down; how much of it; how long the head takes to get there
+    double at = 0, yaw = 0, pitch = 0, much = 0, takes = .5, roll = 0; // seconds; degrees to the left and down; how much of it; how long the head takes to get there
     bool hands = false;
 };
 // Where somebody looks through the song: at their hands for a while, at a mate for a moment, at the crowd, up; now and then the head goes as the captured one did
@@ -135,7 +136,10 @@ inline std::vector<Look> looks(const std::string& role, const std::vector<double
             ++n;
         last = static_cast<int>(n);
         const Place& p = places->second[n];
-        Look l{t, p.yaw + g.real(-7, 7), p.pitch + g.real(-4, 4), p.much * g.real(.85, 1.05), .5, p.hands};
+        Look l{t, p.yaw + g.real(-7, 7), p.pitch + g.real(-4, 4), p.much * g.real(.85, 1.05), .5, 0, p.hands};
+        if (!p.hands) // the real ones turn their heads further than one would think
+            l.yaw = std::clamp(l.yaw * 1.3, -62.0, 62.0);
+        l.roll = g.real(-11, 11) - .10 * l.yaw; // nobody holds the head straight
         const Look& was = out.back();
         const double way = std::hypot(l.yaw * l.much - was.yaw * was.much, l.pitch * l.much - was.pitch * was.much);
         l.takes = std::clamp(.26 + way / 95, .35, .95) * g.real(.85, 1.3), l.at = t + l.takes;

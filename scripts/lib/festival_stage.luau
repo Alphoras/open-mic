@@ -710,9 +710,45 @@ function Stage.new(ctx: any)
     -- The same again while the band plays: how the hands lie in "ready" is not how they play. The plugin says where the hands
     -- of this song's movement should be on average between two moments; what is missing on this body is added. `meant`: "female-keys:right/ahead/up,..."
     local watched: { any } = {}
+    local ride: any = nil -- where the stick comes down on the big cymbal: only for the log
+    local function look_at_ride(now: number)
+        local q = ride
+        if not q or now < q.from then
+            return
+        end
+        if q.rides >= 6 or now > q.from + 90 or not ctx.exists(q.kit) or not ctx.exists(q.stick) then
+            for _, h in ipairs(q.hits) do
+                say(h)
+            end
+            say(string.format("big cymbal: %d hits seen", q.rides))
+            ride = nil
+            return
+        end
+        local k, f = S.frame(q.kit), S.frame(q.stick)
+        if not k or not f then
+            return
+        end
+        local back = tr(k.m)
+        local a, b = apply(back, sub(add(f.o, apply(f.m, { 0, 0.203, 0.0064 }), 1), k.o)), apply(back, sub(add(f.o, apply(f.m, { 0, -0.203, 0.0064 }), 1), k.o))
+        local tip = if a[2] < b[2] then a else b -- the end that is further from the drummer
+        if tip[3] > 0.55 then
+            if q.low and q.before and q.low[3] < q.before[3] and q.low[3] <= tip[3] then
+                local on = math.abs(q.low[1] + 0.609) < 0.3 and math.abs(q.low[2]) < 0.3 and q.low[3] > 0.8
+                if on or q.drums < 8 then
+                    q.rides += if on then 1 else 0
+                    q.drums += if on then 0 else 1
+                    table.insert(q.hits, string.format("%s: the tip turns at %.3f %.3f %.3f, at %.2f s", if on then "big cymbal" else "another drum", q.low[1], q.low[2], q.low[3], now))
+                end
+            end
+            q.before, q.low = q.low, tip
+        else
+            q.before, q.low = nil, nil
+        end
+    end
     S.WATCH_FROM = 0.1 -- seconds into the clips; moves.h counts the same pictures
     function S.watch(list: { any }, meant: string, from: number, to: number)
         table.clear(watched)
+        ride = nil
         for _, q in ipairs(list) do
             local r, a, u = string.match(meant, string.gsub(q.key, "%-", "%%-") .. ":(%-?[%d%.]+)/(%-?[%d%.]+)/(%-?[%d%.]+)")
             local obj = S.named[q.prop]
@@ -727,9 +763,12 @@ function Stage.new(ctx: any)
                     table.insert(watched, { h = q.h, key = q.key, obj = obj, home = home.o, mark = q.mark, bones = bones, meant = { tonumber(r), tonumber(a), tonumber(u) }, sum = { 0, 0, 0 }, n = 0, from = from, to = to })
                     for i, side in ipairs(if board then {} else { "left", "right" }) do -- each stick while it plays: only for the log
                         local hr, ha, hu, at = string.match(meant, string.gsub(q.key, "%-", "%%-") .. "%-" .. side .. ":(%-?[%d%.]+)/(%-?[%d%.]+)/(%-?[%d%.]+)@([%d%.]+)")
+                        if hr and side == "right" and S.named["stick-R"] then
+                            ride = { kit = obj, stick = S.named["stick-R"], from = from + 3, hits = {}, drums = 0, rides = 0 }
+                        end
                         if hr then
                             local start = from - S.WATCH_FROM + tonumber(at)
-                            table.insert(watched, { h = q.h, key = q.key .. " " .. side, obj = obj, mark = q.mark, bones = { bones[i] }, meant = { tonumber(hr), tonumber(ha), tonumber(hu) }, sum = { 0, 0, 0 }, n = 0, from = start, to = start + 1.5, only_look = true })
+                            table.insert(watched, { h = q.h, key = q.key .. " " .. side, obj = obj, mark = q.mark, bones = { bones[i] }, meant = { tonumber(hr), tonumber(ha), tonumber(hu) }, sum = { 0, 0, 0 }, n = 0, from = start, to = start + 1.5, only_look = true, home = home.o, kit_hand = q.key .. " right" })
                         end
                     end
                 end
@@ -737,6 +776,7 @@ function Stage.new(ctx: any)
         end
     end
     function S.watch_tick(now: number) -- seconds into the song, as the bodies are seen
+        look_at_ride(now)
         for i = #watched, 1, -1 do
             local q = watched[i]
             if not ctx.exists(q.obj) or not ctx.exists(q.h) then
@@ -764,6 +804,13 @@ function Stage.new(ctx: any)
                 local dx, dy = q.sum[1] / q.n - mx, q.sum[2] / q.n - my
                 local off = { dx * p.fy - dy * p.fx - q.meant[1], dx * p.fx + dy * p.fy - q.meant[2], q.sum[3] / q.n - floor - q.meant[3] }
                 say(string.format("%s, playing: the hands are %+.1f cm right, %+.1f ahead, %+.1f up from where they were meant (%d looks)", q.key, off[1] * 100, off[2] * 100, off[3] * 100, q.n))
+                if q.key == q.kit_hand and length(off) < 0.35 then -- the cymbal is steep: a hand 1 cm aside is half a centimetre over it, so the kit goes by the hand that plays it
+                    local r, a = math.clamp(off[1], -0.12, 0.12), math.clamp(off[2], -0.15, 0.15)
+                    local there = { q.home[1] + p.fy * r + p.fx * a, q.home[2] - p.fx * r + p.fy * a, floor + math.clamp(off[3], -0.12, 0.12) }
+                    q.was, q.go = f.o, add(f.o, sub(there, f.o), 0.75) -- not all the way: the other hand has a cymbal too
+                    say(string.format("%s: the kit moves %.1f cm", q.key, length(sub(q.go, q.was)) * 100))
+                    continue
+                end
                 if q.only_look or length(off) > 0.35 then
                     table.remove(watched, i)
                     continue

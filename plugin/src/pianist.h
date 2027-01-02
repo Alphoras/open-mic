@@ -205,16 +205,16 @@ inline Touch touch_at(const std::vector<Press>& P, double t)
 }
 
 inline constexpr double kWristBends = 22; // degrees sideways a wrist gets near to, and never beyond
-inline void play_keys(Body& body, const Score& score, const Sitting& who, const Fingers& hands, double t, double beat)
+inline void play_keys(Body& body, const Score& score, const Sitting& who, const Fingers& hands, double t, double beat, const Quat& sways = {})
 {
     auto& turn = body.turn;
     const std::array<Touch, 2> S{touch_at(score[0], t), touch_at(score[1], t)};
     const double middle = (S[0].x + S[1].x) / 2, push = S[0].weight + S[1].weight, apart = S[0].weight - S[1].weight, lift = std::max(S[0].lift, S[1].lift) / .045, slow = std::sin(kPi * beat / 4 + .7) * (.7 + .3 * std::sin(beat * .17));
     // The body goes along with the hands: over to where they are, into a strong chord, back before it
-    const Quat all = about(kUp, 24 * middle + 1.5 * apart) * about(kBack, 42 * middle + 2.5 * apart + 2.0 * slow) * about(kLeft, 1 + 3.2 * push - 2.5 * lift + 1.2 * std::sin(kPi * beat / 8)), none{};
+    const Quat all = about(kUp, 24 * middle + 1.5 * apart) * about(kBack, 42 * middle + 2.5 * apart + 2.0 * slow) * about(kLeft, 1 + 3.2 * push - 2.5 * lift + 1.2 * std::sin(kPi * beat / 8)) * sways, none{};
     // The groove of the pieces twists the chest far more than somebody does who plays keys: half of it goes, and the head stays where it looks
     const Vec before = turned(turn[Spine6], kBack);
-    const Quat less = about(kUp, -.55 * std::atan2(-before.x, before.y) * 180 / kPi);
+    const Quat less = about(kUp, -.35 * std::atan2(-before.x, before.y) * 180 / kPi);
     for (int b = Spine0; b < Head; ++b)
         turn[b] = (mix(none, less, b == Spine0 ? .2f : b == Spine0 + 1 ? .5f : b == Spine0 + 2 ? .75f : b == Neck0 ? .7f : b > Neck0 ? .35f : 1.f) * turn[b]).unit();
     for (int b = Spine0; b < LClavicle; ++b)
