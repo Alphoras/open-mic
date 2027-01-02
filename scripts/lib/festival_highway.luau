@@ -115,10 +115,14 @@ function H.warm(topScale, colours, over, slices)
     end
 end
 
-function H.road(x, y, w, h, colour, pulse, hurt)
-    if not road.base or (pulse > 0 and not road[colour]) or (hurt > 0 and not road.red) then return false end
+function H.road(x, y, w, h, colour, over, level, pulse, hurt)
+    -- The interpolated colour changes every frame. Blend the two cached endpoints.
+    local normal, gold = pulse * (1 - level), pulse * level
+    if not road.base or (normal > 0 and not road[colour]) or (gold > 0 and not road[over])
+        or (hurt > 0 and not road.red) then return false end
     if not ui.canvas_draw(road.base, x, y, w, h) then return false end
-    if pulse > 0 then ui.canvas_draw(road[colour], x, y, w, h, 1, 1, 1, pulse) end
+    if normal > 0 then ui.canvas_draw(road[colour], x, y, w, h, 1, 1, 1, normal) end
+    if gold > 0 then ui.canvas_draw(road[over], x, y, w, h, 1, 1, 1, gold) end
     if hurt > 0 then ui.canvas_draw(road.red, x, y, w, h, 1, 1, 1, hurt) end
     return true
 end

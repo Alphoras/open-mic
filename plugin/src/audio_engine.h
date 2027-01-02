@@ -205,6 +205,12 @@ public:
         cursor_ = 0;
     }
 
+    std::shared_ptr<Song> song()
+    {
+        std::lock_guard lock(m_);
+        return song_;
+    }
+
     // from may be negative: a silent lead-in during which the clock already runs.
     bool play(double from)
     {

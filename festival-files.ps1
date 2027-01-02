@@ -8,14 +8,14 @@ $FestivalFiles = [ordered]@{
     'scripts\lib\festival_band_places.luau'        = 'scripts\lib\festival_band_places.luau'
     'scripts\lib\festival_places.luau'             = 'scripts\lib\festival_places.luau'
     'scripts\lib\festival_stage_things.luau'       = 'scripts\lib\festival_stage_things.luau'
-    'scripts\lib\festival_stage_music.luau'        = 'scripts\lib\festival_stage_music.luau'
-    'scripts\lib\festival_stage_zones.luau'        = 'scripts\lib\festival_stage_zones.luau'
     'scripts\lib\festival_look.luau'               = 'scripts\lib\festival_look.luau'
     'scripts\lib\festival_locale.luau'             = 'scripts\lib\festival_locale.luau'
     'scripts\lib\festival_song_page.luau'          = 'scripts\lib\festival_song_page.luau'
     'scripts\lib\festival_screens.luau'            = 'scripts\lib\festival_screens.luau'
     'scripts\lib\festival_guitar.luau'             = 'scripts\lib\festival_guitar.luau'
     'scripts\lib\festival_meters.luau'             = 'scripts\lib\festival_meters.luau'
+    'scripts\lib\festival_effects.luau'           = 'scripts\lib\festival_effects.luau'
+    'scripts\lib\festival_faces.luau'             = 'scripts\lib\festival_faces.luau'
     'scripts\lib\festival_native.luau'             = 'scripts\lib\festival_native.luau'
     'scripts\lib\festival_focus.luau'              = 'scripts\lib\festival_focus.luau'
     'scripts\festival\road.png'                    = 'scripts\festival\road.png'
@@ -61,6 +61,10 @@ if ($Kerosene) {
     $FestivalFiles['scripts\lib\festival_kerosene.luau'] = 'scripts\lib\festival_kerosene.luau'
     $FestivalFiles['scripts\lib\festival_highway.luau'] = 'scripts\lib\festival_highway.luau'
     $FestivalFiles['OpenMicPose.asi'] = 'build\kerosene\OpenMicPose.asi'
+}
+# What those of a song are put together from while you play
+Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'clips\moves') -Filter '*.moves' | Sort-Object Name | ForEach-Object {
+    $FestivalFiles["scripts\festival\moves\$($_.Name)"] = "clips\moves\$($_.Name)"
 }
 function Get-FestivalManifest([string]$Bin) {
     if ($Kerosene) {

@@ -45,6 +45,8 @@ local ITEMS: { Item } = {
     { names = { "prop_am_stage_light_02a", "prop_am_stage_light_01a" }, r = -1.5, f = -2.4 },
     { names = { "prop_am_stage_light_02a", "prop_am_stage_light_01a" }, r = 2.8, f = -2.4 },
     { names = { "prop_am_stage_light_02a", "prop_am_stage_light_01a" }, r = 4.8, f = -2.3 },
+    { names = { "prop_am_stage_light_02a", "prop_am_stage_light_01a" }, r = -4.5, f = 0.4, key = "spark1", real = true },
+    { names = { "prop_am_stage_light_02a", "prop_am_stage_light_01a" }, r = 4.5, f = 0.4, key = "spark2", real = true },
     { names = { "prop_am_barrier_metal_01a" }, r = -3.5, f = 4.15, ground = true },
     { names = { "prop_am_barrier_metal_01a" }, r = -1.17, f = 4.15, ground = true },
     { names = { "prop_am_barrier_metal_01a" }, r = 1.17, f = 4.15, ground = true },
@@ -75,12 +77,13 @@ local COLOURS = { -- by multiplier: three colours that take turns
     { { 255, 150, 40 }, { 255, 60, 150 }, { 255, 215, 70 } },
     { { 255, 225, 150 }, { 255, 170, 40 }, { 255, 255, 255 } }, -- overdrive
 }
-local FX_FILE = vise.joaat("core") -- the game's own effects
-local PYRO = { -- the game's effect, r, f, up, size
-    { "ent_anm_electric_sparks_burst_loop", -4.2, 2.35, 0.1, 1.6 }, { "ent_anm_electric_sparks_burst_loop", 4.2, 2.35, 0.1, 1.6 },
-    { "ent_anm_electric_sparks_burst_loop", -2.9, -2.75, 0.1, 1.9 }, { "ent_anm_electric_sparks_burst_loop", 4.4, -2.75, 0.1, 1.9 },
-}
-local PYRO_SMALL = { { "ent_anm_electric_sparks_burst_loop", -2.2, 1.0, 0.1, 1.1 }, { "ent_anm_electric_sparks_burst_loop", 2.2, 1.0, 0.1, 1.1 } }
+-- The game's own effects: the file, the effect, and how big it is shown. What is not there is replaced by the next one.
+local FOUNTAIN = { { "anm_fire", "anm_fire_dj_pyro", 1.0 }, { "core", "ent_anm_electric_sparks_burst_loop", 1.6 } }
+-- The two machines the sparks come out of (r, f), one on either side of the band: a light that looks straight up stands in for them
+local SPARKERS = { spark1 = -1, spark2 = 1 }
+local BESIDE, BESIDE_SMALL, FRONT_SMALL = { 4.5, 0.4 }, { 2.7, 0.3 }, { 2.2, 1.0 } -- the last where the second has no floor
+local MUZZLE = 0.33 -- metres over the floor
+local SPARK_LIGHT = { colour = { 255, 190, 105 }, up = 1.3, range = 7.0, power = 130.0, fades = 1.3 }
 
 -- ---------------------------------------------------------------------------
 -- Vectors and turns
@@ -370,30 +373,6 @@ function Stage.new(ctx: any)
         end
         return true
     end
-    -- The game's own music around here stops for the song. `all` are its places: number, x, y, z.
-    function S.quiet(all: { any }, x: number, y: number, z: number, zones: { number }?)
-        for _, id in ipairs(zones or {}) do -- the sound of the place itself: a bar's music, chatter
-            call("AUDIO::SET_AMBIENT_ZONE_STATE", "u32,b,b->", id, false, true)
-            table.insert(S.hushed, id)
-        end
-        for _, m in ipairs(all) do
-            if (m[2] - x) ^ 2 + (m[3] - y) ^ 2 < 95 ^ 2 and math.abs(m[4] - z) < 40 then
-                call("AUDIO::_TURN_AMBIENT_EMITTER_RADIO_OFF", "u32->b", m[1])
-                table.insert(S.silent, m[1])
-            end
-        end
-        say(string.format("music of the place: %d sources and %d zones switched off", #S.silent, #S.hushed))
-    end
-    local function loud()
-        for _, m in ipairs(S.silent) do
-            call("AUDIO::_TURN_AMBIENT_EMITTER_RADIO_ON", "u32->b", m)
-        end
-        S.silent = {}
-        for _, id in ipairs(S.hushed) do
-            call("AUDIO::SET_AMBIENT_ZONE_STATE", "u32,b,b->", id, true, true)
-        end
-        S.hushed = {}
-    end
     -- What stands where the band is about to stand goes out of sight: gear, chairs, bottles
     function S.clear_things(list: { any })
         local p = S.spot
@@ -456,7 +435,10 @@ function Stage.new(ctx: any)
     -- Asks for every prop. They come over the next frames.
     function S.build()
         S.open, S.pinned, S.lost = true, 0, {}
-        call("STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", FX_FILE)
+        for _, e in ipairs(FOUNTAIN :: { any }) do
+            call("STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", vise.joaat(e[1]))
+        end
+        S.sparkers = {}
         local p = S.spot
         for _, item in ipairs(ITEMS) do
             local deck = item.key == "deck1" or item.key == "deck2"
@@ -486,8 +468,18 @@ function Stage.new(ctx: any)
                 local r, f = item.r :: number, item.f :: number
                 local own = if p.real and item.key == "board" then p.board elseif p.real and item.key == "mic" then p.mic else nil
                 r, f = if own then own[1] else r, if own then own[2] else f
+                local side = SPARKERS[item.key or ""]
+                if side and p.real and not p.big then
+                    r, f = side * BESIDE_SMALL[1], BESIDE_SMALL[2]
+                    if math.abs(S.floor(r, f) - p.top) > 1.2 then -- water, or a drop
+                        r, f = side * FRONT_SMALL[1], FRONT_SMALL[2]
+                    end
+                end
                 q.x, q.y = S.at(r, f)
                 q.z = if item.ground then S.floor(r, f) else (if p.deck then p.top else S.floor(r, f))
+                if side then
+                    S.sparkers[item.key] = { q.x, q.y, q.z }
+                end
                 q.heading = S.heading(180 + (item.turn or 0)) -- its front is on -y
             else
                 q.hand = true
@@ -808,6 +800,7 @@ function Stage.new(ctx: any)
             return
         end
         local over = mult == 5
+        S.fountains()
         beat = if over then beat * 2 else beat -- twice as fast in overdrive
         local set, hit = COLOURS[mult] or COLOURS[1], (1 - beat % 1) ^ 2
         local step = math.floor(beat)
@@ -827,45 +820,94 @@ function Stage.new(ctx: any)
         end
     end
 
-    -- Bursts of sparks at the front corners and at the back, from the game's own effects
-    local flames: { number } = {}
-    local told = false
-    function S.pyro(on: boolean)
-        for _, fx in ipairs(flames) do
-            call("GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b->", fx, false)
-            call("GRAPHICS::REMOVE_PARTICLE_FX", "i32,b->", fx, false)
-        end
-        flames = {}
-        local p = S.spot
-        if not on or not p or not S.open then
-            return
-        end
-        local ok, here = call("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "u32->b", FX_FILE)
-        if ok and here == true then
-            for _, e in ipairs(if p.real and not p.big then PYRO_SMALL else PYRO) do
-                local x, y = S.at(e[2], e[3])
-                call("GRAPHICS::USE_PARTICLE_FX_ASSET", "u32->", FX_FILE)
-                local okf, fx = call("GRAPHICS::_START_PTFX_LOOPED_AT_COORD", "u32,v3,v3,f32,b,b,b,b,i32->i32", vise.joaat(e[1]), x, y,
-                    (if p.deck then p.top elseif p.real then S.floor(e[2], e[3]) else p.base) + e[4], 0.0, 0.0, 0.0, e[5], false, false, false, false, 0)
+    -- Fountains of sparks. Each burst is started, told to stop after a moment, and cleared away once its last sparks are down.
+    local burning: { { fx: number, stop: number, gone: number, stopped: boolean } } = {}
+    local lights: { { x: number, y: number, z: number, at: number, power: number } } = {}
+    local told = {} :: { [string]: boolean }
+
+    local function start(list: { any }, x: number, y: number, z: number, size: number, lasts: number): boolean
+        for _, e in ipairs(list) do
+            local file = vise.joaat(e[1])
+            local ok, here = call("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "u32->b", file)
+            if ok and here == true then
+                call("GRAPHICS::USE_PARTICLE_FX_ASSET", "u32->", file)
+                local okf, fx = call("GRAPHICS::_START_PTFX_LOOPED_AT_COORD", "u32,v3,v3,f32,b,b,b,b,i32->i32", vise.joaat(e[2]), x, y, z, 0.0, 0.0, 0.0,
+                    e[3] * size, false, false, false, false, 0)
                 if okf and type(fx) == "number" and fx > 0 then
-                    table.insert(flames, fx)
+                    local t = ctx.clock()
+                    table.insert(burning, { fx = fx, stop = t + lasts, gone = t + lasts + 2.5, stopped = false })
+                    if not told[e[2]] then
+                        told[e[2]] = true
+                        say("pyro: " .. e[2] .. " started")
+                    end
+                    return true
                 end
             end
+            if not told[e[1]] then
+                told[e[1]] = true
+                say("pyro: " .. e[2] .. (if ok and here == true then " did not start" else " is not loaded"))
+            end
         end
-        if not told then
-            told = true
-            say(string.format("pyro: %d of %d effects started%s", #flames, if p.real and not p.big then #PYRO_SMALL else #PYRO, if ok and here == true then "" else " (the effects were not loaded)"))
+        return false
+    end
+    local function burst(size: number, lasts: number)
+        for key, at in pairs(S.sparkers or {}) do
+            if S.named[key] and start(FOUNTAIN, at[1], at[2], at[3] + MUZZLE, size, lasts) then -- never out of nothing
+                table.insert(lights, { x = at[1], y = at[2], z = at[3] + SPARK_LIGHT.up, at = ctx.clock(), power = SPARK_LIGHT.power })
+            end
         end
     end
+    -- On every tick: the light the sparks throw, and the clearing up
+    function S.fountains()
+        local t = ctx.clock()
+        for i = #burning, 1, -1 do
+            local b = burning[i]
+            if t >= b.stop and not b.stopped then
+                b.stopped = true
+                call("GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b->", b.fx, false)
+            end
+            if t >= b.gone then
+                call("GRAPHICS::REMOVE_PARTICLE_FX", "i32,b->", b.fx, false)
+                table.remove(burning, i)
+            end
+        end
+        for i = #lights, 1, -1 do
+            local l = lights[i]
+            local age = (t - l.at) / SPARK_LIGHT.fades
+            if age >= 1 then
+                table.remove(lights, i)
+            else
+                local c = SPARK_LIGHT.colour
+                local k = (1 - age) * (0.88 + 0.12 * math.sin(t * 41 + i * 2))
+                call("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", l.x, l.y, l.z, c[1], c[2], c[3], SPARK_LIGHT.range, l.power * k)
+            end
+        end
+    end
+    -- true: the burst that opens the overdrive or the applause. false: the ones that burn go out by themselves.
+    function S.pyro(on: boolean)
+        if on and S.spot and S.open then
+            burst(0.6, 1.2)
+        elseif not on then
+            for _, b in ipairs(burning) do
+                b.stop = math.min(b.stop, ctx.clock())
+            end
+        end
+    end
+    function S.put_out() -- at once: behind a menu nothing would clear them away
+        for _, b in ipairs(burning) do
+            call("GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b->", b.fx, false)
+            call("GRAPHICS::REMOVE_PARTICLE_FX", "i32,b->", b.fx, false)
+        end
+        burning, lights = {}, {}
+    end
     function S.remove()
-        S.pyro(false)
+        S.put_out()
         S.open = false
         for _, h in ipairs(S.here) do
             delete(h)
         end
         S.here, S.named, S.placed = {}, {}, {}
         show_all()
-        loud()
     end
     -- When the script goes away: also those that are still on their way, if they are there already
     function S.drop()

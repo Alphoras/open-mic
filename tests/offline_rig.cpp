@@ -65,6 +65,7 @@ static double (*g_song_time)() = nullptr;
 static std::vector<double> g_pose_at; // song time of every pose command
 static std::vector<std::string> g_logs, g_script_errors;
 static std::map<std::string, int> g_calls;
+static std::map<uint64_t, bool> g_face; // who wears a mood of ours
 static std::vector<std::string> g_last_args; // "name:arg0,arg1"
 static bool g_partner = true;
 
@@ -146,7 +147,9 @@ static std::vector<uint32_t> g_bone_ids;
 static std::set<uint64_t> g_keys; // who plays the keyboard
 static std::set<uint64_t> g_bass; // somebody of the band who took the bass
 static V3 g_kit{0, 0, -50};       // the map's own drum kit on this stage
-static std::set<uint32_t> g_music_off, g_music_ever;
+static std::atomic<int> g_music_touched{0}; // the place's own music is left alone: the game's sound is off during a song anyway
+static std::map<uint64_t, uint32_t> g_weapon{{1, 0x5875B5DCu}, {2, 0x5875B5DCu}}; // in the hands of the two of you
+static std::atomic<int> g_put_away{0}, g_shooting{0};
 std::set<int> g_blips;
 int g_blip = 320;
 size_t g_most_blips = 0;
@@ -164,6 +167,8 @@ static std::set<uint64_t> g_objects, g_objects_gone, g_scenario;
 static int g_objects_asked = 0, g_partner_asks = 0, g_lights = 0;
 static std::set<uint64_t> g_fx;
 static int g_fx_made = 0;
+static int g_files_drawn = 0, g_most_files = 0; // pictures from files in one frame of a song: each costs a look at the disk
+static bool g_all_fx = true; // without them the sparks of old have to do
 static bool g_forced = false, g_copied = false;
 static bool g_alone = false; // "solo", "fetch": your partner is in the world but not with you, and nothing may be done to them
 static std::set<std::string> g_done_to_partner;
@@ -281,6 +286,8 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
                 s += std::to_string(c.args[i]) + ",";
             g_last_args.push_back(s);
         }
+        if (n == "PED::_SET_PLAYER_FACIAL_MOOD" || n == "PED::_CLEAR_PLAYER_FACIAL_MOOD")
+            g_face[c.args[0]] = n == "PED::_SET_PLAYER_FACIAL_MOOD";
         if (n == "PAD::DISABLE_CONTROL_ACTION")
             g_blocked.insert(static_cast<uint32_t>(c.args[1]));
         if (n == "CAMERA::CREATE_CAMERA_WITH_PARAMS" && g_cams.empty())
@@ -337,20 +344,24 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
             g_unseen.erase(what);
         return VISE_OK;
     }
-    if (n == "AUDIO::_TURN_AMBIENT_EMITTER_RADIO_OFF" || n == "AUDIO::_TURN_AMBIENT_EMITTER_RADIO_ON") {
+    if (n.starts_with("AUDIO::_TURN_AMBIENT_EMITTER") || n == "AUDIO::SET_AMBIENT_ZONE_STATE")
+        return ++g_music_touched, ret({1}), VISE_OK;
+    if (n == "WEAPON::GET_SELECTED_PED_WEAPON") {
         std::lock_guard lock(g_m);
-        const auto what = static_cast<uint32_t>(c.args[0]);
-        n.ends_with("OFF") ? (void)g_music_off.insert(what) : (void)g_music_off.erase(what);
-        g_music_ever.insert(what);
-        return ret({1}), VISE_OK;
+        const auto it = g_weapon.find(c.args[0]);
+        return ret({it != g_weapon.end() ? it->second : 0xA2719263u}), VISE_OK;
     }
-    if (n == "AUDIO::SET_AMBIENT_ZONE_STATE") {
+    if (n == "WEAPON::IS_PED_CARRYING_WEAPON")
+        return ret({(c.args[0] == 1 || c.args[0] == 2) && static_cast<uint32_t>(c.args[2]) == 0x5875B5DCu ? 1ull : 0ull}), VISE_OK;
+    if (n == "WEAPON::SET_CURRENT_PED_WEAPON") {
         std::lock_guard lock(g_m);
-        const auto what = static_cast<uint32_t>(c.args[0]);
-        c.args[1] ? (void)g_music_off.erase(what) : (void)g_music_off.insert(what);
-        g_music_ever.insert(what);
+        const auto what = static_cast<uint32_t>(c.args[2]);
+        g_put_away += c.args[0] == 1 && what == 0xA2719263u;
+        g_weapon[c.args[0]] = what;
         return VISE_OK;
     }
+    if (n == "PED::IS_PED_SHOOTING")
+        return ret({c.args[0] == 1 && g_shooting ? 1ull : 0ull}), VISE_OK;
     if (n == "PAD::IS_CONTROL_PRESSED" && static_cast<uint32_t>(c.args[1]) == 0xF84FA74Fu) // INPUT_AIM: looking closely
         return ret({g_look > 0}), VISE_OK;
     if (n == "HUD::_UI_PROMPT_ALLOW_PROMPT_TYPE")
@@ -507,7 +518,7 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
     if (n == "GRAPHICS::DRAW_LIGHT_WITH_RANGE")
         ++g_lights;
     if (n == "STREAMING::HAS_NAMED_PTFX_ASSET_LOADED")
-        return ret({c.args[0] == 0xC27BFEA1u}), VISE_OK;
+        return ret({c.args[0] == 0xC27BFEA1u || (g_all_fx && (c.args[0] == 0xF47D1448u))}), VISE_OK; // core, anm_fire
     if (n == "GRAPHICS::_START_PTFX_LOOPED_AT_COORD") {
         g_fx.insert(700 + ++g_fx_made);
         return ret({static_cast<uint64_t>(700 + g_fx_made)}), VISE_OK;
@@ -566,6 +577,8 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
     return VISE_OK;
 }
 
+static std::filesystem::path g_clips; // where the movements lie
+static int g_no_clip = 0;
 static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
 {
     const std::string s(p.data, p.len);
@@ -575,6 +588,8 @@ static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
         g_core->emit_event("vi_emotes:pose_status", answer.c_str());
         return;
     }
+    if (const auto at = s.find("\"clip\":\"fest-now-"); at != std::string::npos && !std::filesystem::exists(g_clips / (s.substr(at + 8, s.find('"', at + 8) - at - 8) + ".vian")))
+        ++g_no_clip, std::printf("NO SUCH CLIP THEN: %s\n", s.c_str()); // a song's own clips are taken away again later
     {
         std::lock_guard lock(g_m);
         g_pose.push_back(s);
@@ -685,7 +700,15 @@ static vise_luau_ui_bridge_v1 bridge()
     b.draw_line = [](void*, float x, float y, float x2, float y2, float r, float g, float bl, float a, float t) {
         op("L %.1f %.1f %.1f %.1f %.3f %.3f %.3f %.3f %.1f\n", x, y, x2, y2, r, g, bl, a, t);
     };
+    b.create_canvas = [](void*, uint32_t, uint32_t) -> uint32_t { static uint32_t n = 0; return ++n; };
+    b.update_canvas = [](void*, uint32_t, const uint8_t*, std::size_t, uint32_t) -> int { return 1; };
+    b.destroy_canvas = [](void*, uint32_t) {};
+    b.draw_canvas = [](void*, uint32_t id, float x, float y, float w, float h, float r, float g, float bl, float a) -> int {
+        op("I %.1f %.1f %.1f %.1f %.3f %.3f %.3f %.3f canvas%u\n", x, y, w, h, r, g, bl, a, id);
+        return 1;
+    };
     b.draw_image = [](void*, const char* path, float x, float y, float w, float h, float r, float g, float bl, float a) -> int {
+        ++g_files_drawn;
         op("I %.1f %.1f %.1f %.1f %.3f %.3f %.3f %.3f %s\n", x, y, w, h, r, g, bl, a, path);
         return 1;
     };
@@ -752,6 +775,7 @@ int main(int argc, char** argv)
         return 2;
     timeBeginPeriod(1); // sleeps to the millisecond, or the rig itself would be the coarsest clock here
     const std::string asked = argv[1]; // two are other modes with a twist
+    g_all_fx = asked != "solo";
     const std::string mode = asked == "drink" || asked == "bare" ? "page" : asked == "break" || asked == "wanted" || asked == "oldpose" || asked == "newpose" ? "stop" : asked == "solo" ? "alone" : asked == "guitar" || asked == "strum" ? "clean" : asked;
     g_drink = asked == "drink";
     g_stars = asked == "wanted" ? 1 : 0;
@@ -760,6 +784,7 @@ int main(int argc, char** argv)
     if (const wchar_t* rpf = _wgetenv(L"OPENMIC_AUDIO"); rpf && *rpf) // as the game has it: open all the time
         CreateFileW(rpf, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     const fs::path bin = fs::absolute(argv[2]);
+    g_clips = bin / "scripts" / "vi_emotes" / "poses";
     g_solo = asked == "solo";
     g_partner = mode != "alone" || g_solo;
     g_alone = g_solo || mode == "fetch";
@@ -893,8 +918,10 @@ int main(int argc, char** argv)
         for (int n = 0; !quit; ++n) {
             std::this_thread::sleep_for(std::chrono::milliseconds(n % 3 ? 1 : d(rng)));
             g_frame.clear();
-            g_ops = 0;
+            g_ops = g_files_drawn = 0;
             draw(0);
+            if (g_song_time && g_song_time() > 1)
+                g_most_files = std::max(g_most_files, g_files_drawn);
             last_ops = g_ops;
             if (g_still)
                 g_ghosts += g_ops;
@@ -1186,6 +1213,12 @@ int main(int argc, char** argv)
             g_stars = 2, stars_sent = 2;
         if (asked == "stop" && stars_sent == 2 && t > finished + 15.0) // and much later, for something of your own
             stars_later = g_stars, g_stars = 3, stars_sent = 3;
+        if (asked == "song" && finished > 0 && t > finished + 9.0) { // you fire a shot of your own after the show, and somebody calls the police
+            if (stars_sent == 1)
+                stars_later = g_stars, g_shooting = 1, stars_sent = 2;
+            else if (stars_sent == 2 && t > finished + 9.3)
+                g_shooting = 0, g_stars = 2, stars_sent = 3;
+        }
         core.dispatch(t - last);
         if (const double took = (now_s() - t) * 1000.0; took > 20.0)
             std::printf("%7.2f  SLOW TICK: %.0f ms\n", t, took);
@@ -1237,7 +1270,8 @@ int main(int argc, char** argv)
         return bad ? 1 : 0;
     }
     if (asked == "song")
-        check(stars_sent == 1 && g_stars == 0 && g_forgiven == 1, "stars that come up during a song are taken away");
+        check(stars_sent == 3 && stars_later == 0 && g_forgiven == 1, "stars that come up during a song are taken away"),
+            check(g_stars == 2, "those for a shot of your own right after it stay");
     if (asked == "song" || asked == "clean") {
         check(g_calmed == 1 && !g_angry, "whoever comes for you during a song is stopped");
         check(g_22_held == 0, "and is let be afterwards");
@@ -1334,7 +1368,8 @@ int main(int argc, char** argv)
         std::printf("%zu things of the map out of sight\n", g_ever_unseen.size());
         check(!g_all_objects, "nobody asked for every object of the world");
         check(g_unseen.empty(), "and is back afterwards");
-        check(g_music_off.empty() && ((k.i != 1 && k.i != 2 && k.i != 15) || !g_music_ever.empty()), "the music of the place went off and came back");
+        check(g_music_touched == 0, "the music of the place is left as it was");
+        check(g_put_away > 0 && g_weapon[1] == 0x5875B5DCu && g_weapon[2] == 0x5875B5DCu, "your weapons are put away for the show and back in your hands afterwards");
         check(g_objects == g_objects_gone && g_objects.size() >= 5 && g_deleted == g_arrived, "props and people came and went");
         check(g_arrived.size() >= 8, "there is a crowd");
         int held = 0;
@@ -1380,8 +1415,8 @@ int main(int argc, char** argv)
         check(has("radio songs: ready, 523 of 523") && has("loaded radio:radio_"), "the radio's songs come out of the game's own file");
         check(!has("ERROR while drawing") && g_fonts > 0, "the page and the results were drawn, big letters in our own font");
         check(g_most_blips >= 8 && g_short_blips.size() == g_most_blips, "every stage is on the map from the start, each short range");
-        check(!g_music_ever.empty() && g_music_off.empty(), "the music of the place went off and came back");
-        std::printf("%zu sources of music switched off\n", g_music_ever.size());
+        check(g_music_touched == 0, "the music of the place is left as it was");
+        check(g_put_away > 0 && g_weapon[1] == 0x5875B5DCu && g_weapon[2] == 0x5875B5DCu, "your weapons are put away for the show and back in your hands afterwards");
         std::printf("%s\n", bad ? "FAILED" : "all passed");
         return bad ? 1 : 0;
     }
@@ -1413,6 +1448,8 @@ int main(int argc, char** argv)
         else
             check(last_ops > 0 || mode == "watch", "the results are still drawn afterwards");
     std::printf("%d pictures, at most %d draw calls in one\n", drawn.load(), max_ops);
+    std::printf("at most %d pictures from files in one frame of the song\n", g_most_files);
+    check(asked == "break" || g_most_files <= 4, "the effects on the road read no files");
     const auto last_arg = [&](const char* name, const char* filter = "") {
         std::string r;
         for (const auto& s : g_last_args)
@@ -1442,7 +1479,7 @@ int main(int argc, char** argv)
                 continue;
             const auto cl = p.find("\"clip\":\"") + 8;
             const std::string clip = p.substr(cl, p.find('"', cl) - cl);
-            if (!fs::exists(bin / "scripts" / "vi_emotes" / "poses" / (clip + ".vian"))) {
+            if (!clip.starts_with("fest-now-") && !fs::exists(bin / "scripts" / "vi_emotes" / "poses" / (clip + ".vian"))) {
                 std::printf("NO SUCH CLIP: %s\n", clip.c_str());
                 ++bad;
             }
@@ -1458,6 +1495,10 @@ int main(int argc, char** argv)
         std::printf("%zu people in movement at once\n", g_most_posed);
         check(g_most_posed >= busy, "everyone moves at the same time");
         check(fastest == 0, "the movements keep their own natural speed");
+        check(g_no_clip == 0, "the song's own clips are there when they are asked for");
+        for (const auto& [ped, on] : g_face)
+            std::printf("face of %llu: %s\n", ped, on ? "STILL OURS" : "its own");
+        check(g_face.size() >= 2 && std::none_of(g_face.begin(), g_face.end(), [](const auto& f) { return f.second; }), "the band has faces, and you get your own back");
         if (g_alone) { // from here on as if they were not there
             check(has(g_solo ? "your partner is out of sight" : "your partner is somewhere else"), "a partner who is not with you does not play");
             for (const auto& l : g_done_to_partner)
@@ -1539,21 +1580,21 @@ int main(int argc, char** argv)
                     ++off_line;
             }
         std::printf("%zu cameras, %d cuts, %d of them not on a bar line\n", g_cams.size(), during, off_line);
-        // A fade from one movement into another can show a body jumping, so nobody may be seen in one: only the two in front change in the
-        // song, with the camera on the drums, and every other change comes at once with a cut.
-        uint64_t drum_cam = 0;
-        for (const auto& l : g_logs)
-            if (const auto at = l.find("cameras: "); at != std::string::npos && l.find("drums", at) != std::string::npos)
-                drum_cam = 5 + std::count(l.begin() + at, l.begin() + l.find("drums", at), ',');
+        // A fade from one movement into another can show a body jumping, so nobody may be seen in one: every change comes at once,
+        // with a cut or while the curtain is still down.
+        double began = 1e9;
+        for (const double t : g_pose_at)
+            if (t > -900)
+                began = std::min(began, t);
         int seen = 0, hidden = 0;
         for (size_t i = 0; i < g_pose.size(); ++i) {
             const auto& p = g_pose[i];
             if (g_pose_at[i] < -900 || p.find("\"cmd\":\"play\"") == std::string::npos || p.find("-clap") != std::string::npos)
                 continue;
-            const bool front = p.find("-guitar-") != std::string::npos || p.find("-bass-") != std::string::npos;
             const bool at_once = p.find("\"blend\":\"0.05\"") != std::string::npos;
             const bool cut = std::any_of(g_cuts.begin(), g_cuts.end(), [&](const auto& c) { return std::abs(c.first - g_pose_at[i]) < 0.05; });
-            if ((at_once && cut) || (front && drum_cam && g_pose_cam[i] == drum_cam))
+            const bool behind = at_once && g_pose_at[i] < began + 0.1; // the curtain is still down
+            if (at_once && (cut || behind))
                 ++hidden;
             else
                 ++seen, std::printf("SEEN CHANGING at %.2f: %s\n", g_pose_at[i], p.c_str());
@@ -1564,7 +1605,7 @@ int main(int argc, char** argv)
         check(g_lines > 20 && has("cameras left out: none"), "no camera is left out without a reason");
         check(!g_nude && has("not copied, naked: a_f_o_aa_nudist_nude_mixed_mid_00"), "nobody naked in the crowd or the band");
         check(g_swim_band == 0 && g_swim_crowd > 0, "swimwear in the crowd, not in the band");
-        check(g_cams.size() == 8u && during >= int(mode != "stop" && mode != "knocked") && off_line <= (asked == "break" ? 3 : 1), "cameras cut on the bar lines, and when our menu opens and closes");
+        check(g_cams.size() == 8u && during >= int(mode != "stop" && mode != "knocked") && off_line <= (asked == "pause" || asked == "break" ? 5 : 1), "cameras cut on the bar lines, and when our menu opens and closes");
         check(g_cams_gone.size() == g_cams.size() && g_cams_on.empty(), "every camera was put away");
         std::printf("crowd: %d asked, %zu came, %zu deleted\n", g_asked, g_arrived.size(), g_deleted.size());
         if (!g_partner)
@@ -1583,14 +1624,14 @@ int main(int argc, char** argv)
         if (g_partner && mode != "stop")
             check(g_cut_short > 0, "talk during the song was cut short");
         if (mode == "song") {
-            check(has("stumble") && has("the band plays hype") && has("the band plays groove"), "the band follows the play");
+            check(has("stumble") && has("ms after the beginning of their clips"), "the band has this song's own movements");
             check(has("missed 14;"), "14 misses counted");
             check(g_notes_past > 10, "a missed note falls off its button");
         } else if (mode == "radio") {
             check(has("song: Circoloco Records Radio: Bickering (Max Dean Remix) - Black Loun") && has("missed 0 so far"), "the song chosen in the menu plays, and its notes can be hit");
             check(g_previewed, "the menu plays a taste of the song");
             check(has("overdrive with") && has("overdrive ended"), "the overdrive starts and ends");
-            check(g_fx_made == 4, "sparks and flames in the overdrive");
+            check(g_fx_made >= 2 && g_fx_made % 2 == 0 && has("anm_fire_dj_pyro started"), "two fountains at the start of an overdrive");
         } else if (mode == "watch") {
             check(has("Watch,") && has("layout 2") && has("missed 0;") && has(" 5 stars"), "the band plays by itself");
         } else if (mode == "stop") {

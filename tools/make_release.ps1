@@ -34,7 +34,7 @@ $readme = if ($Kerosene) { 'kerosene_readme.txt' } else { 'player_readme.txt' }
 $bad = @()
 foreach ($f in Get-ChildItem $dir -Recurse -File) {
     $rel = $f.FullName.Substring($dir.Length + 1)
-    if ($f.Extension -notin '.asi', '.ini', '.luau', '.txt', '.ttf', '.png', '.m4a', '.vian') { $bad += "$rel is of a kind nobody expects" }
+    if ($f.Extension -notin '.asi', '.ini', '.luau', '.txt', '.ttf', '.png', '.m4a', '.vian', '.moves') { $bad += "$rel is of a kind nobody expects" }
     if ($f.Extension -eq '.m4a' -and $rel -notlike 'scripts\festival\crowd\*') { $bad += "$rel is a sound that is not the crowd's" }
     if ($rel -match 'debug|test_track|film_helper') { $bad += "$rel is a tool of ours" }
     $bytes = [IO.File]::ReadAllBytes($f.FullName)

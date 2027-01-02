@@ -1,11 +1,12 @@
 // festival.asi: the VISE plugin behind the Festival mod. It plays the song, knows exactly
 // where in it we are, and stamps button presses with song time. Luau runs the show and scores it.
 // On Kerosene the scrolling notes can follow the audio independently of script ticks.
+// The plugin also assembles the band's movements for each song (moves.h).
 //
 // Scripts talk to it over VISE's event bus:
 //   emit "festival:cmd" { cmd = ... }     hello | load path | play from | pause on | stop |
 //                                         duck v (the game's own sound) | volume v | blip hz v | bind lane vk pad | listen on |
-//                                         press lane down | radio again | poll
+//                                         press lane down | radio again | moves who bpm first from to notes seed | poll
 //   on   "festival:state"                 the answer, delivered before emit returns
 //   on   "festival:radio"                 the answer to radio: whether the radio's songs are there, and which are not
 // A path is a file in the scripts folder, or radio:<id> for a song in the game's own audio.rpf (radio_songs.h).
@@ -17,6 +18,7 @@
 
 #include "audio_engine.h"
 #include "input_poller.h"
+#include "moves.h"
 #include "radio_songs.h"
 #ifdef OPENMIC_KEROSENE
 #include "note_layer.h"
@@ -62,6 +64,10 @@ std::thread g_loader;
 std::string g_load_state = "none"; // none | loading | ready | error
 std::string g_load_error;
 std::string g_load_path;
+
+festival::moves::Maker* g_moves = nullptr;
+std::thread g_mover;
+std::string g_moves_state = "none", g_moves_name, g_moves_error; // none | making | ready | error; under g_load_m
 
 vise_str_view_t view(std::string_view s) { return {s.data(), s.size()}; }
 
@@ -221,16 +227,71 @@ void load(const std::string& rel)
     });
 }
 
+// The band's movements for this song: "who" is who plays, "notes" what the guitar plays: sixteenths from the first beat, with /beats for a held one
+void make_moves(const std::map<std::string, std::string>& m)
+{
+    if (g_mover.joinable())
+        g_mover.join();
+    festival::moves::Request r;
+    const auto each = [](const std::string& s, const auto& f) {
+        for (size_t a = 0; a < s.size();) {
+            const size_t b = std::min(s.find(',', a), s.size());
+            if (b > a)
+                f(s.substr(a, b - a));
+            a = b + 1;
+        }
+    };
+    each(word(m, "who"), [&](const std::string& w) { r.who.push_back(w); });
+    each(word(m, "notes"), [&](const std::string& w) {
+        const size_t slash = w.find('/');
+        r.notes.push_back({std::atoi(w.c_str()), slash == std::string::npos ? 0.0 : std::atof(w.c_str() + slash + 1)});
+    });
+    r.bpm = number(m, "bpm", 0);
+    r.first_beat = number(m, "first", 0);
+    r.from = number(m, "from", 0);
+    r.to = number(m, "to", 0);
+    r.seed = word(m, "seed");
+    static unsigned count = 0;
+    char name[40];
+    std::snprintf(name, sizeof(name), "%llx%u", static_cast<unsigned long long>(GetTickCount64()), ++count);
+    {
+        std::lock_guard lock(g_load_m);
+        g_moves_name = name;
+        g_moves_error.clear();
+        g_moves_state = "making";
+    }
+    g_mover = festival::guarded("the movements", [r, name = std::string(name), song = g_audio->song()] {
+        std::string error;
+        const double began = festival::qpc_seconds();
+        try {
+            if (r.who.empty() || !(r.bpm >= 40 && r.bpm <= 300) || !(r.to > r.from && r.to - r.from < 1200) || std::abs(r.first_beat) > 600)
+                throw std::runtime_error("that is no song");
+            g_moves->make(r, name, song.get());
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        {
+            std::lock_guard lock(g_load_m);
+            g_moves_state = error.empty() ? "ready" : "error";
+            g_moves_error = error;
+        }
+        char line[120];
+        std::snprintf(line, sizeof(line), "movements for %zu people, %.0f s long, made in %.2f s", r.who.size(), r.to - r.from, festival::qpc_seconds() - began);
+        log(error.empty() ? VISE_LOG_INFO : VISE_LOG_WARN, error.empty() ? std::string(line) : "no movements for this song: " + error);
+    });
+}
+
 void send_state(const char* kind, bool bands = false)
 {
     const double sampled = festival::qpc_seconds();
     const auto i = g_audio->info();
-    std::string load_state, load_error, load_path;
+    std::string load_state, load_error, load_path, moves;
     {
         std::lock_guard lock(g_load_m);
         load_state = g_load_state;
         load_error = g_load_error;
         load_path = g_load_path;
+        moves = "\"moves\":\"" + g_moves_state + "\",\"moves_name\":\"" + g_moves_name + "\",\"moves_error\":\"" + escape(g_moves_error) + "\",";
     }
     char head[640];
     std::snprintf(head, sizeof(head),
@@ -244,6 +305,7 @@ void send_state(const char* kind, bool bands = false)
 #ifdef OPENMIC_KEROSENE
     out += g_notes.status(sampled);
 #endif
+    out += moves;
     out += "\"path\":\"" + escape(load_path) + "\",\"error\":\"" + escape(load_error) + "\",";
     if (std::array<float, 32> bars; bands && i.playing && g_audio->bars(i.position, bars)) {
         out += "\"bands\":\""; // one letter a bar, ] is nothing and ~ the most
@@ -317,6 +379,8 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t payload)
             send_radio();
         } else if (cmd == "load") {
             load(word(m, "path"));
+        } else if (cmd == "moves") {
+            make_moves(m);
         } else if (cmd == "play") {
             g_held = false;
             g_last_poll = festival::qpc_seconds();
@@ -409,6 +473,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_input = new InputPoller();
     g_duck = new festival::Duck(g_scripts / ".data" / "festival_volume.txt");
     g_radio = new festival::RadioSongs();
+    g_moves = new festival::moves::Maker(g_scripts / "festival" / "moves", g_scripts / "vi_emotes" / "poses");
     g_radio->say = [](bool warn, const std::string& s) { log(warn ? VISE_LOG_WARN : VISE_LOG_INFO, s); };
     g_duck->say = [](const std::string& s) { log(VISE_LOG_INFO, s); };
     g_input->say = [](const std::string& s) { log(VISE_LOG_INFO, s); };
@@ -425,6 +490,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     const auto st = host->subscribe_event(host->ctx, view("festival:cmd"), on_cmd, nullptr, &g_sub);
     if (st != VISE_OK) {
         log(VISE_LOG_ERROR, "could not subscribe to the event bus");
+        delete g_moves;
+        g_moves = nullptr;
         delete g_duck;
         g_duck = nullptr;
         delete g_radio;
@@ -477,6 +544,10 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         g_loader.join();
     if (g_crowd_loader.joinable())
         g_crowd_loader.join();
+    if (g_mover.joinable())
+        g_mover.join();
+    delete g_moves;
+    g_moves = nullptr;
     delete g_radio; // waits for its search to stop
     g_radio = nullptr;
     delete g_duck; // puts the game's sound back

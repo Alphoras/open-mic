@@ -30,6 +30,7 @@ if ($KeroseneInclude) {
         "cl $flags /LD /I..\plugin\include ..\plugin\src\festival.cpp /Fe:festival.asi /link /IMPLIB:festival.lib $libs || exit /b 1"
         "cl $flags /I..\plugin\include ..\tests\engine_test.cpp /Fe:engine_test.exe /link $libs || exit /b 1"
         "cl $flags /I..\plugin\include ..\tests\radio_test.cpp /Fe:radio_test.exe /link $libs || exit /b 1"
+        "cl $flags /I..\plugin\include ..\tests\moves_test.cpp /Fe:moves_test.exe /link $libs || exit /b 1"
     )
 }
 $cmd = Join-Path $out 'build.cmd'
