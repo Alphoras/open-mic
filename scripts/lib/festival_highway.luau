@@ -59,6 +59,20 @@ function H.rect(x, y, w, h, r, g, b, a, radius)
     end
 end
 
+-- Share one slightly lighter palette between the strike buttons, the native
+-- note layer and its script fallback. Keep the white highlights at full intensity.
+local palettes = {}
+function H.lanes(source)
+    if not palettes[source] then
+        local palette = {}
+        for lane, c in ipairs(source) do
+            palette[lane] = { 0.06 + 0.94 * c[1], 0.06 + 0.94 * c[2], 0.06 + 0.94 * c[3] }
+        end
+        palettes[source] = palette
+    end
+    return palettes[source]
+end
+
 local road, stars = {}, {}
 local function makeRoad(topScale, colour)
     local w, h = 384, 256
@@ -88,7 +102,7 @@ local layer = 0
 function H.warm(topScale, colours, over, slices)
     layer += 1
     if layer == 1 then
-        road.base = makeRoad(topScale, { 0.03, 0.02, 0.08 })
+        road.base = makeRoad(topScale, { 0.06, 0.05, 0.11 })
     elseif layer == 2 then
         road.red = makeRoad(topScale, { 1, 0, 0 })
     elseif layer <= #colours + 3 then

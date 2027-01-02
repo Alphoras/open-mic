@@ -3936,6 +3936,7 @@ local function draw_highway(w: number, h: number, now: number)
 
     local lane_w = half * 2 / 4
     local colours = real.lane_rgb(ui.pad)
+    if highway then colours = highway.lanes(colours) end
     local smooth = kero and kero.scroll(engine, g, TRACK, PHRASE_OF, colours, now,
         BEAT, LOOKAHEAD, offsets.picture / 1000, real.WAIT_ON_BUTTON)
     if not smooth then

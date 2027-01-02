@@ -60,7 +60,11 @@ on Chinese Windows, English elsewhere). Song and artist names use the original m
 ViceLuau uses scalable system fonts with Chinese fallback and dark heart and star glyphs on selected
 rows. The microphone image appears at the stage. The map uses purple markers.
 Restart the game after a ViceHook plugin reload to reactivate the pose plugin.
-Check `ViceHook.log` for Open Mic and Luau messages.
+During a song, a transparent, click-through Windows overlay draws notes, hold tails, beat lines
+and hit flashes against the audio clock. The script still handles scoring and input timing.
+The overlay hides when the game loses focus. If the overlay is unavailable, the script draws the notes.
+In `ViceHook.log`, `HUD` measures script updates and `notes` measures overlay submissions per second.
+`notes script` indicates the fallback. A game-only recording may miss the separate overlay.
 
 ### Build and install the addon from source
 
