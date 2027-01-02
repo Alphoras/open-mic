@@ -14,6 +14,8 @@ crowd in front.
 
 > The files and folders are still called `festival`, the mod's first name.
 
+For the experimental [Kerosene addon](#kerosene-addon-experimental), use the separate build and installation steps below.
+
 ## What you need
 
 - GTA VI for PC, version 1.0.2.1
@@ -38,6 +40,37 @@ pwsh install.ps1 -Bin "<the folder that has vise_core.dll>"
 `remove.ps1` takes everything out again, and only what the installer put there. `-Release` leaves out the tools for making the mod.
 
 `build/festival.asi` has to be there first: see [Building it](#building-it).
+
+## Kerosene addon (experimental)
+
+This build targets GTA VI 1.0.2.1, [Kerosene](https://github.com/ACDevkit/Kerosene) addon API 1.4
+and ViceHook 0.40.0 with ViceLuau. ViceHook hosts the audio and pose plugins through its VISE compatibility
+layer. A separate VISE installation is unnecessary. Use one edition of Open Mic per folder.
+The addon currently needs the bundled pose plugin, so choose a folder without a separate VI Emotes installation.
+
+Close the game. In the launcher you want to use, find the folder containing **Kerosene.asi**, **ViceHook.dll**
+and **ViceLuau.asi**. Copy the three ASIs from the root of the Kerosene zip there and merge its
+`plugins` and `scripts` folders with yours. Repeat for each launcher you want to use.
+
+On foot in free roam, stand near a purple stage marker or on flat ground. Choose
+**Kerosene → Addons → Open Mic → Choose a song** and close Kerosene to see the song list.
+**Leave** ends a show or closes the list. **Show stages** toggles the markers. The addon menu follows
+the Windows display language (Chinese or English). The pose plugin needs a game restart after a ViceHook
+plugin reload. Check `ViceHook.log` for Open Mic and Luau messages.
+
+### Build and install the addon from source
+
+With PowerShell 7 and the C++ Build Tools 2022, point the build at the folder containing `kerosene_addon.h`.
+
+```powershell
+pwsh plugin/build.ps1 -KeroseneInclude "<Kerosene source>\include"
+pwsh install.ps1 -Kerosene -Bin "<folder containing Kerosene.asi>"
+```
+
+Keep this checkout for removal. Run `pwsh remove.ps1 -Kerosene -Bin "<folder containing Kerosene.asi>"`
+with the same path. Each installation has its own manifest. Removal keeps edited files and saved scores.
+Use `pwsh tests/test_kerosene.ps1` to check installation in temporary folders, then
+`pwsh tools/make_release.ps1 -Kerosene` and `pwsh tests/test_release.ps1 -Kerosene` to build and check the zip.
 
 ## Play
 

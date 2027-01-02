@@ -217,6 +217,7 @@ void load(const std::string& rel)
 
 void send_state(const char* kind, bool bands = false)
 {
+    const double sampled = festival::qpc_seconds();
     const auto i = g_audio->info();
     std::string load_state, load_error, load_path;
     {
@@ -229,10 +230,10 @@ void send_state(const char* kind, bool bands = false)
     std::snprintf(head, sizeof(head),
                   "{\"kind\":\"%s\",\"version\":\"%s\",\"device\":%s,\"playing\":%s,\"pos\":%.6f,\"length\":%.3f,"
                   "\"buffer_ms\":%.2f,\"noise_ms\":%.3f,\"underruns\":%u,\"reopens\":%u,\"poll_gap_ms\":%.2f,"
-                  "\"pad\":\"%s\",\"load\":\"%s\",\"held\":%s,\"held_pos\":%.6f,",
+                  "\"pad\":\"%s\",\"load\":\"%s\",\"held\":%s,\"held_pos\":%.6f,\"sampled\":%.6f,",
                   kind, kVersion, i.device_ok ? "true" : "false", i.playing ? "true" : "false", i.position, i.length,
                   i.buffer_ms, i.clock_noise_ms, i.underruns, i.reopens, g_input->poll_gap_ms(), g_input->pad_kind(),
-                  load_state.c_str(), g_held ? "true" : "false", g_held_pos.load());
+                  load_state.c_str(), g_held ? "true" : "false", g_held_pos.load(), sampled);
     std::string out = head;
     out += "\"path\":\"" + escape(load_path) + "\",\"error\":\"" + escape(load_error) + "\",";
     if (std::array<float, 32> bars; bands && i.playing && g_audio->bars(i.position, bars)) {
@@ -359,7 +360,12 @@ std::filesystem::path scripts_folder()
                        reinterpret_cast<LPCWSTR>(&scripts_folder), &self);
     std::wstring buf(1024, L'\0');
     buf.resize(GetModuleFileNameW(self, buf.data(), static_cast<DWORD>(buf.size())));
-    return std::filesystem::path(buf).parent_path().parent_path() / "scripts"; // <bin>\plugins\festival.asi
+    const auto folder = std::filesystem::path(buf).parent_path();
+#ifdef OPENMIC_KEROSENE
+    return folder / "scripts"; // ViceHook loads festival.asi beside Kerosene.asi
+#else
+    return folder.parent_path() / "scripts"; // <bin>\plugins\festival.asi
+#endif
 }
 
 } // namespace

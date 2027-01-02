@@ -126,6 +126,7 @@ local JASON, LUCIA = 0x072B3FF4, 0xD058819F
 local IDLE_FLAGS = { 739, 903 } -- the idle stances VI Emotes turns off while posing
 
 local clock = vise.time.clock
+local kero = if vise.version and vise.version().engine == "luau (ViceHook)" then require("festival_kerosene") else nil
 
 local ui = {
     mode = "off", -- off | menu | loading | timing | song | results
@@ -177,6 +178,12 @@ local function curtain(down: boolean)
 end
 
 local function call(name: string, sig: string, ...: any): (boolean, any, any, any)
+    if kero then
+        if string.sub(name, 1, 6) == "VISE::" then
+            return pcall(kero.native, name, ...)
+        end
+        name = kero.aliases[name] or name
+    end
     local ok, a, b, c = pcall(vise.native.call, name, sig, ...)
     return ok, a, b, c
 end
@@ -196,6 +203,14 @@ local function send(msg: { [string]: any })
         real.volume = msg.v
         msg.v *= real.music / 8
     end
+    if kero and (msg.cmd == "play" or msg.cmd == "load" or msg.cmd == "hello") then
+        engine.since = clock()
+        if msg.cmd == "play" then
+            engine.state.playing, engine.state.held = false, false
+        elseif msg.cmd == "load" then
+            engine.state.load = "loading"
+        end
+    end
     pcall(vise.events.emit, "festival:cmd", msg)
 end
 
@@ -203,8 +218,9 @@ vise.events.on("festival:state", function(msg: any)
     if type(msg) ~= "table" then
         return
     end
-    -- Delivered while emit is still running, so `pos` is the song position at this very moment.
-    engine.at = clock()
+    -- ViceLuau queues replies. On Windows its clock and the plugin both use QPC.
+    if kero and engine.since and msg.sampled and msg.sampled < engine.since then return end
+    engine.at = if kero then msg.sampled or clock() else clock()
     engine.state = msg
     engine.seen = true
     for _, e in ipairs(msg.events or {}) do
@@ -298,7 +314,7 @@ function real.radio_note(): string? -- what the song page says about them
             elseif R.why == "read" then "the game's audio file (audio.rpf) could not be opened."
             elseif R.why == "version" then "your version of the game does not have them where Open Mic looks."
             elseif R.why == "list" then "a file of Open Mic is missing. Install it again."
-            else "something went wrong. The details are in vise.log.")
+            else "something went wrong. The details are in " .. (if kero then "ViceHook.log." else "vise.log."))
     elseif R.state == "ready" and R.found < R.all then
         return string.format("%d of %d radio songs are not in your version of the game.", R.all - R.found, R.all)
     end
@@ -310,10 +326,19 @@ real.song_at = -9
 function real.now(progress: number, what: string)
     real.step = { progress, what }
 end
-local function start_engine(): boolean
+function real.hello(): boolean
     engine.seen = false
     send({ cmd = "hello" })
-    if not engine.seen then
+    if kero then
+        local deadline = clock() + 2
+        while not engine.seen and clock() < deadline do
+            vise.wait(0)
+        end
+    end
+    return engine.seen
+end
+local function start_engine(): boolean
+    if not real.hello() then
         show("festival.asi did not answer. Install Open Mic again.")
         return false
     end
@@ -335,7 +360,7 @@ local function start_engine(): boolean
             end
         end
     end
-    if engine.state.load ~= "ready" then
+    if engine.state.load ~= "ready" or engine.state.path ~= SONG then
         show("This song could not be loaded: " .. tostring(engine.state.error))
         return false
     end
@@ -768,7 +793,15 @@ local function bystanders(): { { h: string, x: number, y: number, z: number } }
     return out
 end
 
-stage = STAGE.new({ call = call, exists = exists, say = say, ground = ground, clock = clock, bystanders = bystanders, coords = coords })
+function real.release(id: number, accepted: boolean)
+    if kero then
+        kero.release(id, accepted)
+    else
+        call("VISE::_CREATE_RELEASE", "u32->b", id)
+    end
+end
+
+stage = STAGE.new({ call = call, release = real.release, exists = exists, say = say, ground = ground, clock = clock, bystanders = bystanders, coords = coords })
 
 -- Whoever sits, lies or walks where the stage stands: not deleted, only unseen and out of the way until it is gone
 local hidden: { string } = {}
@@ -982,7 +1015,7 @@ local function poll_crowd()
         local late = clock() - q.at > 15
         if not ok or state == 3 or state == 0 or late then
             table.remove(requests, i)
-            call("VISE::_CREATE_RELEASE", "u32->b", q.id)
+            real.release(q.id, false)
             local again = 0
             if q.band and q.wanted and not late then -- the band is needed: once more
                 local okc, id = call("VISE::_CREATE_PED_TRACKED", "u64,v3,f32->u32", real.near_look or q.model, q.spot[1], q.spot[2], q.spot[3], q.spot[4])
@@ -995,7 +1028,7 @@ local function poll_crowd()
             end
         elseif state == 2 and exists(h) then
             table.remove(requests, i)
-            call("VISE::_CREATE_RELEASE", "u32->b", q.id)
+            real.release(q.id, true)
             if q.wanted then
                 crowd_count.came += 1
                 call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
@@ -1531,8 +1564,15 @@ local function set_stage(): boolean
     pose_cmd({ cmd = "hello" })
     pose_cmd({ cmd = "play", clip = real.TRIAL.clip, ped = real.TRIAL.ped, sync = "1" })
     vise.wait(200)
+    if kero then
+        local deadline = clock() + 2
+        while not pose.ready and clock() < deadline and not stop_asked do
+            vise.wait(0)
+        end
+    end
     if not pose.ready then
-        show("vi-emotes-pose.asi, which moves the band, did not answer. Install Open Mic again.")
+        show(if kero then "Open Mic Pose did not answer. Restart the game and check ViceHook.log."
+            else "vi-emotes-pose.asi, which moves the band, did not answer. Install Open Mic again.")
         return false
     end
     if real.unread then
@@ -2565,9 +2605,7 @@ list_favorites()
 
 -- Songs with a taste of each, difficulty, controller layout. Plays the chosen one when asked to.
 local function open_menu()
-    engine.seen = false
-    send({ cmd = "hello" })
-    if not engine.seen then
+    if not real.hello() then
         show("festival.asi did not answer. Install Open Mic again.")
         return
     end
@@ -2747,7 +2785,7 @@ end
 
 local tour = { on = false, at = 0, answer = nil :: string?, back = nil :: any, note = "", kept = 0 }
 local icons: { [number]: number } = {}
-local icons_work = true
+local icons_work = not kero -- Kerosene adds its own map markers
 local function icon(i: number)
     local x, y, z = string.match(tostring(real.stage_at(i) or ""), "^(%-?[%d%.]+) (%-?[%d%.]+) (%-?[%d%.]+)")
     if not x or not icons_work then
@@ -2866,7 +2904,7 @@ vise.on_tick(function() -- the icons of the stages you kept before; once
 end)
 
 -- Walking up to one of your stages: the game's own prompt
-local native = require("festival_native").new(say)
+local native = require("festival_native").new(say, call)
 real.beside_prompt = {}
 for name in string.gmatch("JUMP DIVE MELEE_ATTACK MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_GRAPPLE MELEE_GRAPPLE_ATTACK MELEE_BLOCK", "%S+") do
     table.insert(real.beside_prompt, joaat("INPUT_" .. name))
@@ -2971,9 +3009,18 @@ vise.on_tick(function()
         if ui.mode == "results" and not real.busy and clock() > ui.note_until then
             ui.mode = "off"
         end
+        if kero then
+            local command = kero.tick(ui.mode, real.kept, paused)
+            if command == "stop" or not kero.connected() then
+                wanted = nil
+                if real.busy then stop_asked = true end
+            elseif command == "open" and not real.busy and not wanted then
+                wanted = "pick"
+            end
+        end
         local free = not real.busy and not wanted and (ui.mode == "off" or ui.mode == "results") and real.near ~= nil and real.close
         local want, hand = false, false
-        local near = not real.busy and not wanted and (ui.mode == "off" or ui.mode == "results") and real.near ~= nil and not paused()
+        local near = (not kero or kero.connected()) and not real.busy and not wanted and (ui.mode == "off" or ui.mode == "results") and real.near ~= nil and not paused()
         local okp, me = call("PLAYER::PLAYER_PED_ID", "->h")
         local holding = okp and real.focusing()
         if free and near then
@@ -3384,9 +3431,7 @@ function real.tabs(): ({ any }, number)
 end
 
 local function pick_song()
-    engine.seen = false
-    send({ cmd = "hello" })
-    if not engine.seen then
+    if not real.hello() then
         show("festival.asi did not answer. Install Open Mic again.")
         return
     end
@@ -3618,7 +3663,7 @@ vise.on_tick(function()
             end
             if not ok then
                 say("ERROR: " .. tostring(err))
-                show("Something went wrong in Open Mic. The details are in vise.log.")
+                show("Something went wrong in Open Mic. The details are in " .. (if kero then "ViceHook.log." else "vise.log."))
             end
             local done = results ~= nil
             ui.mode = if wanted == "9" then "loading" elseif done then "results" else "off"
@@ -3703,6 +3748,10 @@ local rect, line, rich = vise.ui.draw_rect, vise.ui.draw_line, vise.ui.draw_text
 -- a quarter of a second meanwhile. So these few sizes are asked for together, before anything else is drawn, and no other ever.
 real.fonts, real.sizes = {} :: { [number]: any }, { 40, 52, 64, 80, 100, 128 }
 function real.make_fonts(h: number)
+    if kero then -- ViceLuau's custom fonts have one fixed size. Use draw_text_px instead.
+        real.fonts_made = true
+        return
+    end
     if not vise.ui.load_font then
         return
     end

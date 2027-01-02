@@ -53,11 +53,35 @@ if (Test-Path -LiteralPath "$radio\places.txt") {
 Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'clips\out') -Filter 'fest-*.vian' | Sort-Object Name | ForEach-Object {
     $FestivalFiles["scripts\vi_emotes\poses\$($_.Name)"] = "clips\out\$($_.Name)"
 }
+if ($Kerosene) {
+    $FestivalFiles.Remove('plugins\festival.asi')
+    $FestivalFiles['festival.asi'] = 'build\kerosene\festival.asi'
+    $FestivalFiles['OpenMic.asi'] = 'build\kerosene\OpenMic.asi'
+    $FestivalFiles['scripts\lib\festival_kerosene.luau'] = 'scripts\lib\festival_kerosene.luau'
+    $FestivalFiles['OpenMicPose.asi'] = 'build\kerosene\OpenMicPose.asi'
+}
 function Get-FestivalManifest([string]$Bin) {
+    if ($Kerosene) {
+        # A launcher named "A B" and one named "A_B" need separate manifests.
+        $path = [Text.Encoding]::UTF8.GetBytes($Bin.ToUpperInvariant())
+        $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($path))
+        return Join-Path $FestivalRoot "installed\kerosene-$key.json"
+    }
     $name = ($Bin -replace '[:\\/ ]+', '_').Trim('_')
     Join-Path $FestivalRoot "installed\$name.json"
 }
+function Lock-FestivalTarget([string]$Bin) {
+    $lock = Join-Path $Bin '.OpenMic-install.lock'
+    [IO.FileStream]::new($lock, 'OpenOrCreate', 'Write', 'None', 4096, 'DeleteOnClose')
+}
 function Assert-FestivalTarget([string]$Bin) {
+    if ($Kerosene) {
+        foreach ($f in 'Kerosene.asi', 'ViceHook.dll', 'ViceLuau.asi') {
+            if (-not (Test-Path -LiteralPath (Join-Path $Bin $f) -PathType Leaf)) { throw "Missing $f in $Bin" }
+        }
+        if (Get-Process -Name game_scarlett_master,darner,GTA6,GTAVI -ErrorAction SilentlyContinue) { throw 'Close the game first.' }
+        return
+    }
     foreach ($f in 'vise_core.dll', 'plugins\vise-luau.asi') {
         if (-not (Test-Path -LiteralPath (Join-Path $Bin $f))) { throw "$Bin has no $f, so it is not a build with VISE." }
     }

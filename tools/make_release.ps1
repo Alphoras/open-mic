@@ -1,6 +1,6 @@
 # Makes the zip for other people: pwsh tools\make_release.ps1 [-Version 1.1.1]. It lands in dist\.
 # Inside are "plugins" and "scripts" to copy beside vise_core.dll, and a README. Nothing is installed.
-param([string]$Version = '1.1.1')
+param([string]$Version = '1.1.1', [switch]$Kerosene)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $Release = $true
@@ -8,10 +8,18 @@ $Release = $true
 $all = [ordered]@{}
 foreach ($set in $FestivalFiles, $FestivalMover) { foreach ($k in $set.Keys) { $all[$k] = $set[$k] } }
 
-$old = Get-ChildItem "$root\plugin\src", "$root\plugin\include" -File | Where-Object LastWriteTime -gt (Get-Item "$root\build\festival.asi").LastWriteTime
-if ($old) { throw "build\festival.asi is older than $($old.Name -join ', '). Run plugin\build.ps1 first." }
+$sources = Get-ChildItem "$root\plugin\src", "$root\plugin\include" -File
+$binaries = if ($Kerosene) { 'kerosene\OpenMic.asi', 'kerosene\OpenMicPose.asi', 'kerosene\festival.asi' } else { 'festival.asi' }
+foreach ($binary in $binaries) {
+    $built = Get-Item -LiteralPath "$root\build\$binary"
+    $old = $sources | Where-Object LastWriteTime -gt $built.LastWriteTime
+    if ($old) { throw "build\$binary is older than $($old.Name -join ', '). Run plugin\build.ps1 first." }
+}
 
-$dist = Join-Path $root 'dist'; $name = "Open-Mic-$Version"; $dir = Join-Path $dist $name
+$dist = Join-Path $root 'dist'
+$name = "Open-Mic-$Version"
+if ($Kerosene) { $name += '-Kerosene' }
+$dir = Join-Path $dist $name
 New-Item -ItemType Directory -Force $dist | Out-Null
 if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse }
 foreach ($to in $all.Keys) {
@@ -19,7 +27,8 @@ foreach ($to in $all.Keys) {
     New-Item -ItemType Directory -Force (Split-Path $dst -Parent) | Out-Null
     Copy-Item -LiteralPath (Join-Path $root $all[$to]) -Destination $dst
 }
-(Get-Content -Raw "$PSScriptRoot\player_readme.txt").Replace('{VERSION}', $Version) | Set-Content -LiteralPath "$dir\README.txt" -Encoding utf8 -NoNewline
+$readme = if ($Kerosene) { 'kerosene_readme.txt' } else { 'player_readme.txt' }
+(Get-Content -Raw "$PSScriptRoot\$readme").Replace('{VERSION}', $Version) | Set-Content -LiteralPath "$dir\README.txt" -Encoding utf8 -NoNewline
 
 # Nothing may be in it that is not for other people
 $bad = @()
