@@ -146,7 +146,9 @@ static std::vector<uint32_t> g_bone_ids;
 static std::set<uint64_t> g_keys; // who plays the keyboard
 static std::set<uint64_t> g_bass; // somebody of the band who took the bass
 static V3 g_kit{0, 0, -50};       // the map's own drum kit on this stage
-static std::set<uint32_t> g_music_off, g_music_ever;
+static std::atomic<int> g_music_touched{0}; // the place's own music is left alone: the game's sound is off during a song anyway
+static std::map<uint64_t, uint32_t> g_weapon{{1, 0x5875B5DCu}, {2, 0x5875B5DCu}}; // in the hands of the two of you
+static std::atomic<int> g_put_away{0}, g_shooting{0};
 std::set<int> g_blips;
 int g_blip = 320;
 size_t g_most_blips = 0;
@@ -337,20 +339,24 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
             g_unseen.erase(what);
         return VISE_OK;
     }
-    if (n == "AUDIO::_TURN_AMBIENT_EMITTER_RADIO_OFF" || n == "AUDIO::_TURN_AMBIENT_EMITTER_RADIO_ON") {
+    if (n.starts_with("AUDIO::_TURN_AMBIENT_EMITTER") || n == "AUDIO::SET_AMBIENT_ZONE_STATE")
+        return ++g_music_touched, ret({1}), VISE_OK;
+    if (n == "WEAPON::GET_SELECTED_PED_WEAPON") {
         std::lock_guard lock(g_m);
-        const auto what = static_cast<uint32_t>(c.args[0]);
-        n.ends_with("OFF") ? (void)g_music_off.insert(what) : (void)g_music_off.erase(what);
-        g_music_ever.insert(what);
-        return ret({1}), VISE_OK;
+        const auto it = g_weapon.find(c.args[0]);
+        return ret({it != g_weapon.end() ? it->second : 0xA2719263u}), VISE_OK;
     }
-    if (n == "AUDIO::SET_AMBIENT_ZONE_STATE") {
+    if (n == "WEAPON::IS_PED_CARRYING_WEAPON")
+        return ret({(c.args[0] == 1 || c.args[0] == 2) && static_cast<uint32_t>(c.args[2]) == 0x5875B5DCu ? 1ull : 0ull}), VISE_OK;
+    if (n == "WEAPON::SET_CURRENT_PED_WEAPON") {
         std::lock_guard lock(g_m);
-        const auto what = static_cast<uint32_t>(c.args[0]);
-        c.args[1] ? (void)g_music_off.erase(what) : (void)g_music_off.insert(what);
-        g_music_ever.insert(what);
+        const auto what = static_cast<uint32_t>(c.args[2]);
+        g_put_away += c.args[0] == 1 && what == 0xA2719263u;
+        g_weapon[c.args[0]] = what;
         return VISE_OK;
     }
+    if (n == "PED::IS_PED_SHOOTING")
+        return ret({c.args[0] == 1 && g_shooting ? 1ull : 0ull}), VISE_OK;
     if (n == "PAD::IS_CONTROL_PRESSED" && static_cast<uint32_t>(c.args[1]) == 0xF84FA74Fu) // INPUT_AIM: looking closely
         return ret({g_look > 0}), VISE_OK;
     if (n == "HUD::_UI_PROMPT_ALLOW_PROMPT_TYPE")
@@ -1186,6 +1192,12 @@ int main(int argc, char** argv)
             g_stars = 2, stars_sent = 2;
         if (asked == "stop" && stars_sent == 2 && t > finished + 15.0) // and much later, for something of your own
             stars_later = g_stars, g_stars = 3, stars_sent = 3;
+        if (asked == "song" && finished > 0 && t > finished + 9.0) { // you fire a shot of your own after the show, and somebody calls the police
+            if (stars_sent == 1)
+                stars_later = g_stars, g_shooting = 1, stars_sent = 2;
+            else if (stars_sent == 2 && t > finished + 9.3)
+                g_shooting = 0, g_stars = 2, stars_sent = 3;
+        }
         core.dispatch(t - last);
         if (const double took = (now_s() - t) * 1000.0; took > 20.0)
             std::printf("%7.2f  SLOW TICK: %.0f ms\n", t, took);
@@ -1237,7 +1249,8 @@ int main(int argc, char** argv)
         return bad ? 1 : 0;
     }
     if (asked == "song")
-        check(stars_sent == 1 && g_stars == 0 && g_forgiven == 1, "stars that come up during a song are taken away");
+        check(stars_sent == 3 && stars_later == 0 && g_forgiven == 1, "stars that come up during a song are taken away"),
+            check(g_stars == 2, "those for a shot of your own right after it stay");
     if (asked == "song" || asked == "clean") {
         check(g_calmed == 1 && !g_angry, "whoever comes for you during a song is stopped");
         check(g_22_held == 0, "and is let be afterwards");
@@ -1334,7 +1347,8 @@ int main(int argc, char** argv)
         std::printf("%zu things of the map out of sight\n", g_ever_unseen.size());
         check(!g_all_objects, "nobody asked for every object of the world");
         check(g_unseen.empty(), "and is back afterwards");
-        check(g_music_off.empty() && ((k.i != 1 && k.i != 2 && k.i != 15) || !g_music_ever.empty()), "the music of the place went off and came back");
+        check(g_music_touched == 0, "the music of the place is left as it was");
+        check(g_put_away > 0 && g_weapon[1] == 0x5875B5DCu && g_weapon[2] == 0x5875B5DCu, "your weapons are put away for the show and back in your hands afterwards");
         check(g_objects == g_objects_gone && g_objects.size() >= 5 && g_deleted == g_arrived, "props and people came and went");
         check(g_arrived.size() >= 8, "there is a crowd");
         int held = 0;
@@ -1380,8 +1394,8 @@ int main(int argc, char** argv)
         check(has("radio songs: ready, 523 of 523") && has("loaded radio:radio_"), "the radio's songs come out of the game's own file");
         check(!has("ERROR while drawing") && g_fonts > 0, "the page and the results were drawn, big letters in our own font");
         check(g_most_blips >= 8 && g_short_blips.size() == g_most_blips, "every stage is on the map from the start, each short range");
-        check(!g_music_ever.empty() && g_music_off.empty(), "the music of the place went off and came back");
-        std::printf("%zu sources of music switched off\n", g_music_ever.size());
+        check(g_music_touched == 0, "the music of the place is left as it was");
+        check(g_put_away > 0 && g_weapon[1] == 0x5875B5DCu && g_weapon[2] == 0x5875B5DCu, "your weapons are put away for the show and back in your hands afterwards");
         std::printf("%s\n", bad ? "FAILED" : "all passed");
         return bad ? 1 : 0;
     }

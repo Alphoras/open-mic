@@ -440,7 +440,7 @@ local pose = { ready = false, version = "?", trouble = {} :: { string } }
 real.TRIAL = { clip = "fest-lucia-guitar-ready", ped = string.rep("0", 32) }
 -- What someone does: "player", "partner", "drums", "keys", "clap" (a movement of ours) or "cheer" (the game's own).
 -- `extra`: spawned by this script, so deleted afterwards. `body`: the first part of their movements' names.
-type Actor = { h: string, role: string, extra: boolean, body: string, flags: { [number]: boolean }, since: number, checked: boolean, playing: boolean?, sole: number?, feet_at: number?, tries: number?, due: number?, next: string? }
+type Actor = { h: string, weapon: number?, role: string, extra: boolean, body: string, flags: { [number]: boolean }, since: number, checked: boolean, playing: boolean?, sole: number?, feet_at: number?, tries: number?, due: number?, next: string? }
 local actors: { Actor } = {}
 
 -- Is the game paused? The menu can stand open while scripts run on, so several signs are asked. Each of them counts
@@ -672,6 +672,19 @@ function real.leave_aside(h: string?)
     end
 end
 local UNARMED = 0xA2719263
+-- What you had in your hand before the show is put away for it, and given back afterwards
+function real.holds(h: string): number?
+    local ok, w = call("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", h)
+    return if ok and type(w) == "number" and w ~= 0 and w ~= UNARMED then w else nil
+end
+function real.hold(h: string, weapon: number?)
+    if weapon then
+        local ok, has = call("WEAPON::IS_PED_CARRYING_WEAPON", "h,u32->b", h, weapon)
+        if not ok or has ~= false then
+            call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", h, weapon, true, 0, false, false, 0)
+        end
+    end
+end
 local function add_actor(h: string, role: string, extra: boolean, body: string)
     local a: Actor = { h = h, role = role, extra = extra, body = body, flags = {}, since = clock(), checked = false }
     table.insert(actors, a)
@@ -679,6 +692,7 @@ local function add_actor(h: string, role: string, extra: boolean, body: string)
         call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, true)
         call("PED::SET_PED_KEEP_TASK", "h,b->", h, true)
     end
+    a.weapon = if extra then nil else real.holds(h)
     call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", h, false, false)
     if role == "cheer" then
         return
@@ -1085,6 +1099,7 @@ local function release_actors(now: boolean?)
                 call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", a.h, false)
             end
             call("TASK::CLEAR_PED_TASKS", "h,b->", a.h, false)
+            real.hold(a.h, a.weapon)
         end
     end
     if now then
@@ -1429,7 +1444,8 @@ end
 
 -- The police. Whatever a show sets off around you (people moved aside, a crowd that comes and goes, sparks) is not your
 -- crime: you have no control then. So nobody starts a show while wanted, and a wanted level that comes up during one, or
--- just after it, is taken away. `real.law` is there from the start of a show until a few seconds after it.
+-- just after it, is taken away. `real.law` is there from the start of a show until a few seconds after it, or until you do
+-- something of your own that the police may mind: from then on your stars are yours.
 function real.stars(): number?
     local okm, me = call("PLAYER::PLAYER_PED_ID", "->h")
     if not okm or not exists(me) then
@@ -1444,6 +1460,16 @@ function real.forgive()
         call("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", me)
     end
 end
+function real.acting(): boolean
+    local okm, me = call("PLAYER::PLAYER_PED_ID", "->h")
+    if control_taken or not okm or not exists(me) then
+        return false
+    end
+    local okv, driving = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", me, false, false, false)
+    local oka, attack = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, real.ATTACK)
+    return (okv and driving == true) or (oka and attack == true) or yes("PED::IS_PED_SHOOTING", me) or yes("PED::IS_PED_IN_MELEE_COMBAT", me)
+end
+real.ATTACK = joaat("INPUT_ATTACK")
 function real.hunted(): boolean
     if real.law or (real.stars() or 0) == 0 then
         return false
@@ -1454,8 +1480,12 @@ end
 vise.on_tick(function()
     while true do
         local law = real.law
+        local after = law and law.to < math.huge
         if law and clock() > law.to then
             real.law = nil
+        elseif after and real.acting() then
+            real.law = nil
+            say("police: you are on your own again")
         elseif law then
             local n = real.stars() or 0
             if n > 0 and law.seen == 0 then
@@ -1478,7 +1508,7 @@ vise.on_tick(function()
                 end
             end
         end
-        vise.wait(100)
+        vise.wait(if after then 0 else 100) -- a shot is over in a moment
     end
 end)
 
@@ -1632,6 +1662,7 @@ local function set_stage(): boolean
             say("your partner is " .. why .. ": you play without them")
             for i = #actors, 1, -1 do
                 if actors[i].h == partner then
+                    real.hold(partner, actors[i].weapon)
                     table.remove(actors, i)
                 end
             end
@@ -1642,8 +1673,7 @@ local function set_stage(): boolean
         end
     end
     say(if partner then "both of you are on stage" else "your partner is not here: somebody else takes the bass")
-    stage.quiet(require("festival_stage_music"), x, y, z, if spot.real then require("festival_stage_zones")[kept.i] else nil)
-    send({ cmd = "duck", v = 0 }) -- and whatever else plays here: the game's own sound goes off, ours does not
+    send({ cmd = "duck", v = 0 }) -- whatever else plays here, a bar's music too: the game's own sound goes off, ours does not
     real.crowd(0.25)
     real.now(0.40, "Tuning the guitars")
     if spot.real then

@@ -370,30 +370,6 @@ function Stage.new(ctx: any)
         end
         return true
     end
-    -- The game's own music around here stops for the song. `all` are its places: number, x, y, z.
-    function S.quiet(all: { any }, x: number, y: number, z: number, zones: { number }?)
-        for _, id in ipairs(zones or {}) do -- the sound of the place itself: a bar's music, chatter
-            call("AUDIO::SET_AMBIENT_ZONE_STATE", "u32,b,b->", id, false, true)
-            table.insert(S.hushed, id)
-        end
-        for _, m in ipairs(all) do
-            if (m[2] - x) ^ 2 + (m[3] - y) ^ 2 < 95 ^ 2 and math.abs(m[4] - z) < 40 then
-                call("AUDIO::_TURN_AMBIENT_EMITTER_RADIO_OFF", "u32->b", m[1])
-                table.insert(S.silent, m[1])
-            end
-        end
-        say(string.format("music of the place: %d sources and %d zones switched off", #S.silent, #S.hushed))
-    end
-    local function loud()
-        for _, m in ipairs(S.silent) do
-            call("AUDIO::_TURN_AMBIENT_EMITTER_RADIO_ON", "u32->b", m)
-        end
-        S.silent = {}
-        for _, id in ipairs(S.hushed) do
-            call("AUDIO::SET_AMBIENT_ZONE_STATE", "u32,b,b->", id, true, true)
-        end
-        S.hushed = {}
-    end
     -- What stands where the band is about to stand goes out of sight: gear, chairs, bottles
     function S.clear_things(list: { any })
         local p = S.spot
@@ -865,7 +841,6 @@ function Stage.new(ctx: any)
         end
         S.here, S.named, S.placed = {}, {}, {}
         show_all()
-        loud()
     end
     -- When the script goes away: also those that are still on their way, if they are there already
     function S.drop()
