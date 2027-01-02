@@ -24,7 +24,7 @@ namespace festival::moves {
 
 inline constexpr int kBones = 66;
 inline constexpr double kFps = 30.0, kPi = 3.14159265358979323846;
-enum : int { Spine6 = 8, Neck0 = 9, Neck2 = 10, Head = 11, RUpper = 40, RHand = 42 }; // as make_clips.py lists the bones
+enum : int { Spine0 = 2, Spine1 = 3, Spine6 = 8, Neck0 = 9, Neck2 = 10, Head = 11, LClavicle = 12, LThigh = 35, RClavicle = 39, RUpper = 40, RHand = 42, RThigh = 62 }; // as make_clips.py lists the bones
 
 struct Quat {
     float x = 0, y = 0, z = 0, w = 1;
@@ -177,6 +177,7 @@ struct Stroke {
     double t = 0;          // seconds from the first beat
     int way = 1;           // 1 down, -1 up
     double hard = 0, held = 0;
+    double accent = .5;    // how much it stands out in the song, 0..1
 };
 class Chance { // the same on every PC
 public:
@@ -226,6 +227,179 @@ inline std::vector<Stroke> strokes(const Request& r)
             out.push_back({(out.back().t + b.t) / 2, -w, 0, 0});
     }
     return out;
+}
+
+// How much each played stroke stands out: by how loud the song gets just there, next to its own surroundings, and by its place in the bar
+inline void accents(std::vector<Stroke>& S, const Song* song, const Request& r)
+{
+    std::vector<double> jump;
+    const auto loud = [&](double a, double b) {
+        double sum = 0;
+        int n = 0;
+        for (auto k = std::max<int64_t>(0, static_cast<int64_t>(a * kRate)); k < std::min<int64_t>(song->frames(), static_cast<int64_t>(b * kRate)); k += 3, ++n)
+            sum += static_cast<double>(song->pcm[k * 2]) * song->pcm[k * 2];
+        return n ? std::sqrt(sum / n) : 0.0;
+    };
+    const bool heard = song && !song->pcm.empty();
+    for (const Stroke& s : S) {
+        const double t = s.t + r.first_beat, around = heard ? loud(t - 1.2, t + 1.2) : 0;
+        jump.push_back(s.hard > 0 && around > 1e-5 ? (loud(t - .01, t + .10) - .6 * loud(t - .12, t - .01)) / around : 0);
+    }
+    for (size_t i = 0; i < S.size(); ++i) {
+        if (S[i].hard <= 0)
+            continue;
+        int under = 0, all = 0; // among the two dozen strokes around it
+        for (size_t k = i > 16 ? i - 16 : 0; k < std::min(S.size(), i + 17); ++k)
+            if (S[k].hard > 0 && k != i)
+                ++all, under += jump[k] < jump[i];
+        const double place = std::clamp((S[i].hard - .55) / .55, 0.0, 1.0), ear = heard && all ? static_cast<double>(under) / all : place;
+        S[i].accent = std::clamp(.55 * ear + .45 * place + (S[i].held > .5 ? .10 : 0), 0.0, 1.0);
+        S[i].hard = std::clamp(.50 + .60 * S[i].accent, .45, 1.1);
+    }
+}
+
+// What a stroke does to the rest of the body: the shoulder goes up before it and drops into it, the chest follows, the elbow goes out and in.
+struct Push {
+    double t = 0, much = 0, before = .3, after = 1; // seconds to the strokes next to it
+    int way = 1;
+    double yaw = 1, pitch = 1, roll = 1, lift = 1, elbow = 1, along = 0; // no two are alike
+};
+struct Carry {
+    double yaw = 0, pitch = 0, roll = 0, lift = 0, ahead = 0, elbow = 0, along = 0, across = 0, out = 0, loose = 0, dip = 0;
+};
+inline std::vector<Push> pushes(const std::vector<Stroke>& S, const std::vector<double>& loud, double beat, Chance g)
+{
+    std::vector<Push> out;
+    double last = -9;
+    for (size_t i = 0; i < S.size(); ++i) {
+        const Stroke& s = S[i];
+        Push p;
+        p.t = s.t, p.way = s.way;
+        p.before = i ? s.t - S[i - 1].t : 1, p.after = i + 1 < S.size() ? S[i + 1].t - s.t : 2;
+        const double e = std::min(loud[std::clamp<size_t>(static_cast<size_t>(std::max(s.t, 0.0) / (4 * beat)), 0, loud.size() - 1)], 1.0);
+        p.much = s.hard > 0 ? (.07 + 1.0 * std::pow(s.accent, 3.2)) * (.45 + .55 * e) * (s.way > 0 ? 1 : .45) : .05;
+        if (p.much > .35) { // two big ones close together: the second is smaller
+            p.much *= s.t - last < beat * 1.4 ? .5 : 1;
+            last = s.t;
+        }
+        p.yaw = g.real(.6, 1.3), p.pitch = g.real(.5, 1.35), p.roll = g.real(.5, 1.3), p.lift = g.real(.65, 1.3), p.elbow = g.real(.5, 1.4);
+        p.along = g.real(-.011, .011);
+        out.push_back(p);
+    }
+    return out;
+}
+inline double swell(double u, double rise, double top, double end) // 0 at `rise`, 1 at `top`, 0 again at `end`
+{
+    return u <= top ? smooth((u - rise) / (top - rise)) : smooth((end - u) / (end - top));
+}
+inline Carry carry_at(const std::vector<Push>& P, double t)
+{
+    Carry c;
+    const auto from = std::lower_bound(P.begin(), P.end(), t - 1.2, [](const Push& p, double v) { return p.t < v; });
+    double place = 0, sum = 0;
+    for (auto i = from; i != P.end() && i->t < t + 1.2; ++i) {
+        const Push& p = *i;
+        const double u = t - p.t, length = std::clamp(p.before * .95, .14, .42), rest = std::clamp(p.after * 1.2, .16, .50);
+        const double wind = p.way > 0 ? swell(u, -length, -length * .48, 0) * std::clamp((length - .08) / .32, 0.0, 1.0) : 0, arm = swell(u, -.11, .055, .055 + rest * .7), chest = swell(u, -.06, .10, .10 + rest);
+        const double m = p.much, side = p.way > 0 ? 1 : -.8;
+        c.yaw += m * p.yaw * side * (14.0 * chest - 9.0 * wind);
+        c.pitch += m * p.pitch * (10.0 * chest * side - 5.0 * wind);
+        c.roll += m * p.roll * side * (-8.0 * chest + 7.0 * wind);
+        c.lift += m * p.lift * (8.0 * wind - 8.0 * arm * side);
+        c.ahead += m * p.lift * 9.0 * arm * side;
+        c.elbow += m * p.elbow * (3.0 * wind - 4.0 * arm * side);
+        c.dip += m * p.pitch * (.034 * chest * (p.way > 0 ? 1 : .3) - .010 * wind);
+        c.across -= m * p.lift * .030 * wind; // the hand comes up with the arm before a big one
+        c.out += m * p.lift * .030 * wind;
+        c.loose += .8 * std::min(m, 1.0) * wind;
+        const double w = std::exp(-u * u / (2 * .12 * .12)) + 1e-9;
+        place += w * p.along, sum += w;
+    }
+    c.along = sum > 0 ? place / sum : 0;
+    return c;
+}
+
+struct Vec {
+    double x = 0, y = 0, z = 0;
+    Vec operator+(const Vec& b) const { return {x + b.x, y + b.y, z + b.z}; }
+    Vec operator-(const Vec& b) const { return {x - b.x, y - b.y, z - b.z}; }
+    Vec operator*(double k) const { return {x * k, y * k, z * k}; }
+    double dot(const Vec& b) const { return x * b.x + y * b.y + z * b.z; }
+    Vec cross(const Vec& b) const { return {y * b.z - z * b.y, z * b.x - x * b.z, x * b.y - y * b.x}; }
+    double length() const { return std::sqrt(dot(*this)); }
+    Vec unit() const { const double l = length(); return l > 1e-9 ? *this * (1 / l) : Vec{}; }
+};
+inline Vec turned(const Quat& q, const Vec& v)
+{
+    const Vec a{q.x, q.y, q.z}, c = a.cross(v) * 2;
+    return v + c * q.w + a.cross(c);
+}
+inline Quat about(const Vec& axis, double degrees)
+{
+    const Vec a = axis.unit() * std::sin(degrees * kPi / 360);
+    return {static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z), static_cast<float>(std::cos(degrees * kPi / 360))};
+}
+inline Quat between(const Vec& from, const Vec& to) // the shortest turn
+{
+    const Vec a = from.unit(), b = to.unit(), c = a.cross(b);
+    return Quat{static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z), static_cast<float>(1 + a.dot(b))}.unit();
+}
+struct Body {
+    std::array<float, 3> root{};
+    std::array<Quat, kBones> turn{};
+};
+struct Bones { // from clips/skeleton.json, at rest
+    std::array<Vec, 6> spine;          // Spine0 to 1, ... 5 to 6
+    std::array<Vec, 4> left, right;    // Spine6 to the collarbone, to the shoulder, to the elbow, to the wrist
+    std::array<Vec, 2> left_leg, right_leg; // hip to the knee, to the ankle
+    Vec across, out, neck;                  // the guitar against the hips: down across the strings, away from them, along the neck
+};
+inline const Bones kHim{{{{0.0000, -0.0048, 0.0592}, {0.0000, 0.0097, 0.0615}, {0.0000, 0.0168, 0.0656}, {0.0000, 0.0233, 0.0771}, {0.0000, 0.0059, 0.0990}, {0.0000, -0.0376, 0.1045}}}, {{{0.0235, -0.0323, -0.0664}, {0.1626, 0.0331, -0.0080}, {0.2243, -0.0309, -0.1961}, {0.1526, -0.1458, -0.1497}}}, {{{-0.0235, -0.0323, -0.0664}, {-0.1626, 0.0331, -0.0080}, {-0.2243, -0.0309, -0.1961}, {-0.1526, -0.1458, -0.1497}}}, {{{0.0347, 0.0148, -0.4446}, {0.0309, 0.0562, -0.4198}}}, {{{-0.0347, 0.0148, -0.4446}, {-0.0309, 0.0562, -0.4198}}}, {0.365, 0.168, -0.916}, {0.217, -0.972, -0.092}, {0.905, 0.166, 0.391}};
+inline const Bones kHer{{{{0.0000, -0.0083, 0.0553}, {0.0000, 0.0029, 0.0588}, {0.0000, 0.0129, 0.0613}, {0.0000, 0.0233, 0.0722}, {0.0000, 0.0136, 0.0931}, {0.0000, -0.0168, 0.0985}}}, {{{0.0274, -0.0390, -0.0367}, {0.1298, 0.0265, -0.0064}, {0.2036, -0.0281, -0.1780}, {0.1553, -0.1483, -0.1523}}}, {{{-0.0274, -0.0390, -0.0367}, {-0.1298, 0.0265, -0.0064}, {-0.2036, -0.0281, -0.1780}, {-0.1553, -0.1483, -0.1523}}}, {{{0.0296, 0.0134, -0.4165}, {0.0273, 0.0544, -0.4102}}}, {{{-0.0296, 0.0134, -0.4165}, {-0.0273, 0.0544, -0.4102}}}, {0.289, 0.245, -0.925}, {0.283, -0.945, -0.162}, {0.915, 0.215, 0.342}};
+
+// Lays a stroke over the upper body. The guitar hangs from the hips, so the hands stay where they are and both arms are worked out again.
+inline void carry(Body& body, const Carry& c, const Bones& bones)
+{
+    auto& turn = body.turn;
+    const auto was = turn;
+    const Quat chest = was[Spine6];
+    const Vec left = turned(chest, {1, 0, 0}), back = turned(chest, {0, 1, 0}), up = turned(chest, {0, 0, 1});
+    const Quat all = about(up, c.yaw) * about(left, c.pitch) * about(back, c.roll), none{};
+    for (int b = Spine0; b < LThigh; ++b) { // the spine bends low, as everywhere here, and the head goes along a little
+        const float much = b == Spine0 ? .33f : b == Spine1 ? .67f : b == Neck0 ? .8f : b == Neck2 ? .6f : b == Head ? .4f : 1.f;
+        if (b <= LClavicle)
+            turn[b] = (mix(none, all, much) * was[b]).unit();
+    }
+    turn[RClavicle] = (all * about(back, c.lift) * about(up, c.ahead) * was[RClavicle]).unit();
+    Vec moved{}; // how far the top of the spine has gone
+    for (int i = 0; i < 6; ++i)
+        moved = moved + turned(turn[Spine0 + i], bones.spine[i]) - turned(was[Spine0 + i], bones.spine[i]);
+    for (const int side : {static_cast<int>(LClavicle), static_cast<int>(RClavicle)}) {
+        const auto& a = side == LClavicle ? bones.left : bones.right;
+        const bool picks = side == RClavicle;
+        const Vec s0 = turned(chest, a[0]) + turned(was[side], a[1]), e0 = turned(was[side + 1], a[2]), f0 = turned(was[side + 2], a[3]);
+        const Vec s1 = moved + turned(turn[Spine6], a[0]) + turned(turn[side], a[1]);
+        const Vec hand = s0 + e0 + f0 + (picks ? turned(was[0], bones.neck * c.along + bones.across * c.across + bones.out * c.out) : Vec{}), d = hand - s1;
+        const double l1 = e0.length(), l2 = f0.length(), r = std::min(d.length(), (l1 + l2) * .998), k = (l1 * l1 + r * r - l2 * l2) / (2 * r), h = std::sqrt(std::max(l1 * l1 - k * k, 0.0));
+        const Vec way = d.unit(), before = (e0 + f0).unit(), side_way = turned(between(before, way), (e0 - before * e0.dot(before)).unit()), out = turned(about(way, picks ? -c.elbow : 0), side_way), e1 = way * k + out * h, f1 = way * r - e1;
+        turn[side + 1] = (between(e0, e1) * was[side + 1]).unit();
+        turn[side + 2] = (between(f0, f1) * was[side + 2]).unit();
+        if (picks) { // off the strings the hand hangs loose from the forearm
+            const Quat with = mix(none, between(f0, f1), static_cast<float>(std::clamp(c.loose, 0.0, .8)));
+            for (int b = RHand; b < RThigh; ++b)
+                turn[b] = (with * was[b]).unit();
+        }
+    }
+    // The knees give way: the hips go down, the feet stay
+    body.root[2] -= static_cast<float>(c.dip);
+    for (const int thigh : {static_cast<int>(LThigh), static_cast<int>(RThigh)}) {
+        const auto& l = thigh == LThigh ? bones.left_leg : bones.right_leg;
+        const Vec e0 = turned(was[thigh], l[0]), f0 = turned(was[thigh + 1], l[1]), d = e0 + f0 + Vec{0, 0, c.dip};
+        const double l1 = e0.length(), l2 = f0.length(), r = std::min(d.length(), (l1 + l2) * .9995), k = (l1 * l1 + r * r - l2 * l2) / (2 * r), h = std::sqrt(std::max(l1 * l1 - k * k, 0.0));
+        const Vec way = d.unit(), out = (e0 - way * e0.dot(way)).unit(), e1 = way * k + out * h, f1 = way * r - e1;
+        turn[thigh] = (between(e0, e1) * was[thigh]).unit();
+        turn[thigh + 1] = (between(f0, f1) * was[thigh + 1]).unit();
+    }
 }
 
 struct Pick {
@@ -302,10 +476,6 @@ inline std::vector<Look> looks(const std::string& role, const std::vector<double
     return out;
 }
 
-struct Body {
-    std::array<float, 3> root{};
-    std::array<Quat, kBones> turn{};
-};
 
 // One piece at a beat of it (0 to 18). The turns come out against the world, as a clip has them.
 // `sharp`: straight from sample to sample, for drumsticks, which stop where they hit.
@@ -350,7 +520,7 @@ inline void sample(const Library& lib, const Piece& p, double beat, const Pick* 
 }
 
 // The clip for one person, ready to be written
-inline std::string compose(const Library& lib, const Request& r, const std::string& who, const std::vector<double>& loud)
+inline std::string compose(const Library& lib, const Request& r, const std::string& who, const std::vector<double>& loud, const Song* song)
 {
     const double beat = 60 / r.bpm;
     const std::string role = who.substr(who.find('-') + 1);
@@ -383,7 +553,10 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         order.push_back(choice);
         feet = lib.pieces[choice].to;
     }
-    const auto hits = lib.grid ? strokes(r) : std::vector<Stroke>{};
+    auto hits = lib.grid ? strokes(r) : std::vector<Stroke>{};
+    accents(hits, song, r);
+    const auto through = pushes(hits, loud, beat, Chance(r.seed + "-" + who + "-body"));
+    const Bones& bones = who.starts_with("lucia") ? kHer : kHim;
     const auto eyes = looks(role, loud, r.from - r.first_beat, r.to - r.first_beat, beat, g);
     const double nods = role == "guitar" || role == "bass" ? 1.0 : role == "drums" ? .6 : role == "keys" ? .5 : 0;
     const auto frames = static_cast<uint32_t>(std::max(2.0, std::ceil((r.to - r.from) * kFps)));
@@ -442,6 +615,8 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
             a.turn[Neck2] = a.turn[Neck2] * turn_x(deep * .65 - 2 * e * nods);
             a.turn[Head] = a.turn[Head] * turn_x(deep - 2 * e * nods);
         }
+        if (lib.grid)
+            carry(a, carry_at(through, t), bones);
         std::copy(a.root.begin(), a.root.end(), line.begin());
         for (int k = 0; k < kBones; ++k) {
             Quat q = a.turn[k];
@@ -470,7 +645,7 @@ public:
             auto& lib = libraries_[who];
             if (!lib)
                 lib = read_library(pieces_ / (who + ".moves"));
-            const std::string clip = compose(*lib, r, who, loud);
+            const std::string clip = compose(*lib, r, who, loud, song);
             const auto path = clips_ / ("fest-now-" + name + "-" + who + ".vian");
             std::ofstream f(path, std::ios::binary);
             f.write(clip.data(), static_cast<std::streamsize>(clip.size()));
