@@ -13,6 +13,7 @@ local KINDS = {
     body = { file = "Lexend.ttf", tall = 1.25, sizes = { 13.5, 17 }, have = {} :: { any } },
 }
 local rect, image, plain
+local vice = vise.version and vise.version().engine == "luau (ViceHook)"
 local cache, cached = {} :: { [string]: any }, 0
 
 function L.start(c: any)
@@ -37,7 +38,10 @@ function L.load(h: number): boolean
     return all
 end
 function L.begin(h: number)
-    L.u = h / 720
+    if L.u ~= h / 720 then
+        cache, cached, L.ready = {}, 0, false
+        L.u = h / 720
+    end
 end
 
 -- The size nearest to the one asked for
@@ -53,15 +57,35 @@ end
 local function said(kind: string, s: string): string
     return if kind == "head" then string.upper(s) else s
 end
+-- ViceLuau sizes system text in pixels, but its custom-font call always draws at 16 px.
+-- Use the same DirectWrite face and size for layout and rendering, including CJK fallback.
+local function metrics(kind: string, em: number, s: string)
+    local key = kind .. em .. "|" .. s
+    if cache[key] then return cache[key] end
+    local px = em * L.u * (if kind == "head" then 0.92 else 1)
+    local weight = if kind == "head" then 2 else 1
+    local width, height = vise.ui.measure_text_px(s, px, weight)
+    local m = { width = width, height = if height > 0 then height else px * 1.3, px = px, weight = weight }
+    if width > 0 then
+        if cached > 1500 then cache, cached = {}, 0 end
+        cache[key], cached, L.ready = m, cached + 1, true
+    else
+        m.width = (utf8.len(s) or #s) * px
+    end
+    return m
+end
 function L.wide(kind: string, em: number, s: string): number
+    if s == "" then return 0 end
     s = said(kind, s)
+    if vice then return metrics(kind, em, s).width end
     local key = kind .. em .. "|" .. s
     local w = cache[key]
     if not w then
         local f = face(kind, em)
         local got = if f and not string.find(s, "[^ -~]") then vise.ui.measure_text(s, f.id) else nil
         if not got or got <= 0 then -- not made yet: a guess, and not kept
-            return #s * em * L.u * (if kind == "head" then 0.43 else 0.58)
+            local count = utf8.len(s) or #s
+            return count * em * L.u * (if count < #s then 1 elseif kind == "head" then 0.43 else 0.58)
         end
         if cached > 1500 then
             cache, cached = {}, 0
@@ -73,9 +97,20 @@ function L.wide(kind: string, em: number, s: string): number
 end
 -- Writes `s` so that its capitals are centred on `cy`. `align`: 0 from x on, 1 around it, 2 up to it. Returns how wide it is.
 function L.put(kind: string, em: number, x: number, cy: number, s: string, col: { number }, a: number, align: number?, shadow: boolean?): number
+    if s == "" then return 0 end
+    s = said(kind, s)
+    if vice then
+        local m = metrics(kind, em, s)
+        x -= m.width * (align or 0) / 2
+        local y = cy - m.height / 2
+        if shadow then
+            vise.ui.draw_text_px(x + L.u, y + L.u, s, m.px, 0, 0, 0, a * 0.8, m.weight, 0)
+        end
+        vise.ui.draw_text_px(x, y, s, m.px, col[1], col[2], col[3], a, m.weight, 0)
+        return m.width
+    end
     local f = face(kind, em)
     local w = L.wide(kind, em, s)
-    s = said(kind, s)
     x -= w * (align or 0) / 2
     local real = if f and not string.find(s, "[^ -~]") then vise.ui.measure_text(s, f.id) else nil
     if not real or real <= 0 then
@@ -92,19 +127,30 @@ function L.put(kind: string, em: number, x: number, cy: number, s: string, col: 
     vise.ui.draw_text(px, py, s, col[1], col[2], col[3], a, f.id)
     return w
 end
+-- Find a whole-codepoint prefix. A long CJK sentence may have no spaces at all.
+local function prefix(kind: string, em: number, s: string, room: number, suffix: string): string
+    local lo, hi = 0, utf8.len(s) or 0
+    while lo < hi do
+        local mid = math.ceil((lo + hi) / 2)
+        local part = string.sub(s, 1, (utf8.offset(s, mid + 1) or #s + 1) - 1)
+        if L.wide(kind, em, part .. suffix) <= room then
+            lo = mid
+        else
+            hi = mid - 1
+        end
+    end
+    return string.sub(s, 1, (utf8.offset(s, lo + 1) or #s + 1) - 1)
+end
 function L.fit(kind: string, em: number, s: string, room: number): string
     if L.wide(kind, em, s) <= room then
         return s
     end
-    local key = "fit" .. kind .. em .. "|" .. math.floor(room) .. s
+    if room < L.wide(kind, em, "..") then return "" end
+    local key = "fit" .. kind .. em .. "|" .. math.floor(room) .. "|" .. s
     if cache[key] then
         return cache[key]
     end
-    local out = s
-    while #out > 3 and L.wide(kind, em, out .. "..") > room do
-        out = string.sub(out, 1, -2)
-    end
-    out = (string.gsub(out, "[%s%-,\128-\255]+$", "")) .. ".."
+    local out = string.gsub(prefix(kind, em, s, room, ".."), "[%s%-,]+$", "") .. ".."
     if L.ready then
         cache[key], cached = out, cached + 1
     end
@@ -113,6 +159,10 @@ end
 function L.wrap(kind: string, em: number, s: string, room: number): { string }
     if L.wide(kind, em, s) <= room then
         return { s }
+    end
+    if string.find(s, "[\228-\233]") then
+        local left = prefix(kind, em, s, room, "")
+        return { left, L.fit(kind, em, string.sub(s, #left + 1), room) }
     end
     local line, rest = "", s
     for word in string.gmatch(s, "%S+%s*") do
@@ -132,6 +182,11 @@ local function art(name: string, x: number, y: number, w: number, h: number, col
     return image("festival/ui/" .. name .. ".png", x, y, w, h, col[1], col[2], col[3], a) and true or false
 end
 function L.picture(name: string, x: number, y: number, s: number, col: { number }, a: number)
+    -- ViceLuau applies opacity but ignores image tint. White artwork disappears on the selected row.
+    if vice and (col == INK or col == GOLD) and (name == "star" or name == "heart") then
+        L.put("body", s / L.u, x, y, if name == "star" then "★" else "♥", col, a, 1)
+        return
+    end
     art(name, x - s / 2, y - s / 2, s, s, col, a)
 end
 -- The dark fade over the game: nearly solid at the left, clearer where there is only a card
@@ -160,6 +215,12 @@ function L.chosen(x: number, y: number, w: number, h: number, a: number)
 end
 function L.slanted(x: number, y: number, w: number, h: number, col: { number }, a: number)
     local s = h * 0.18 -- leans like the game's tabs
+    if vice and col ~= LIGHT then
+        for i = 0, math.ceil(h) - 1 do
+            rect(x + s * (1 - i / h), y + i, w - s, 1, col[1], col[2], col[3], a)
+        end
+        return
+    end
     art("slant_left", x, y, s, h, col, a)
     rect(x + s, y, w - 2 * s, h, col[1], col[2], col[3], a)
     art("slant_right", x + w - s, y, s, h, col, a)
@@ -238,6 +299,9 @@ local function letters(s: string, x: number, cy: number, a: number)
     end
 end
 local function letters_wide(s: string): number
+    if vice or string.find(s, "[^ -~]") then
+        return L.wide("head", LETTER, s)
+    end
     local w = 0
     for i = 1, #s do
         w += L.wide("head", LETTER, string.sub(s, i, i)) + 0.65 * L.u

@@ -4,6 +4,7 @@ local Page = {}
 local clock = vise.time.clock
 
 local L = require("festival_look")
+local tr = require("festival_locale")
 local INK, LIGHT, GREY = L.INK, L.LIGHT, L.GREY
 local ROWS = 12
 
@@ -28,6 +29,7 @@ local REPEAT = { up = true, down = true, letter_up = true, letter_down = true }
 function Page.new(c: any): any
     local P = { tabs = {} :: { any }, tab = 1, top = 1, pad = false, level = 2, bar = 0.0, opened = 0.0, note = "", bars = {} :: { [number]: number }, bars_at = 0.0, place = nil :: string? }
     local rect, SONGS = c.rect, c.songs
+    local station = c.station or tr
     local held: { [string]: any } = {}
 
     -- ---------------------------------------------------------------------
@@ -114,7 +116,8 @@ function Page.new(c: any): any
             local jump = (if hit.letter_down then 1 else 0) - (if hit.letter_up then 1 else 0)
             if jump ~= 0 then
                 local function first(k: number): string
-                    return string.upper(string.sub(SONGS[g.songs[k]].title, 1, 1))
+                    local title = SONGS[g.songs[k]].title
+                    return string.upper(string.sub(title, 1, (utf8.offset(title, 2) or #title + 1) - 1))
                 end
                 local at, was = g.at, first(g.at)
                 for _ = 1, n do
@@ -158,7 +161,7 @@ function Page.new(c: any): any
         local gap = 3 * u
         local widths = {}
         for i, q in ipairs(P.tabs) do
-            widths[i] = L.wide("head", 20, q.name) + 24 * u
+            widths[i] = L.wide("head", 20, station(q.name)) + 24 * u
         end
         local from, to, used = P.tab, P.tab, widths[P.tab] -- as many as fit around the one you are on
         while true do
@@ -182,7 +185,7 @@ function Page.new(c: any): any
         for i = from, to do
             local on = i == P.tab
             L.slanted(x, cy - th / 2, widths[i], th, LIGHT, a * (if on then 1 else 0.13))
-            L.put("head", 20, x + widths[i] / 2, cy, P.tabs[i].name, if on then INK else LIGHT, a, 1)
+            L.put("head", 20, x + widths[i] / 2, cy, station(P.tabs[i].name), if on then INK else LIGHT, a, 1)
             x += widths[i] + gap
         end
         L.key(button("next"), P.pad, x + 10 * u, cy, 19 * u, a)
@@ -192,8 +195,11 @@ function Page.new(c: any): any
         local u = L.u
         local rh, n = RH * u, #g.songs
         if n == 0 then
-            L.put("head", 34, x + 12 * u, y + 34 * u, g.empty or "Nothing here yet", LIGHT, a)
-            L.put("body", 17, x + 12 * u, y + 74 * u, if type(g.how) == "function" then g.how() else g.how or "", GREY, a)
+            L.put("head", 34, x + 12 * u, y + 34 * u, tr(g.empty or "Nothing here yet"), LIGHT, a)
+            local how = if type(g.how) == "function" then g.how() else tr(g.how or "")
+            for i, line in ipairs(L.wrap("body", 17, how, w - 24 * u)) do
+                L.put("body", 17, x + 12 * u, y + (74 + (i - 1) * 24) * u, line, GREY, a)
+            end
             return
         end
         local goal = g.at - P.top
@@ -216,7 +222,7 @@ function Page.new(c: any): any
             end
             local left, right = x + 12 * u, x + w - 100 * u
             local heart = if c.favorite[s.id] then 24 * u else 0
-            local by = if g.mixed and s.station then s.station else s.by or ""
+            local by = if g.mixed and s.station then station(s.station) else s.by or ""
             by = L.fit("body", 13.5, by, (right - left) * 0.42)
             local bw = L.wide("body", 13.5, by)
             local tw = L.put("body", 17, left, cy, L.fit("body", 17, s.title, right - left - bw - heart - 18 * u), if on then INK else LIGHT, b)
@@ -272,7 +278,7 @@ function Page.new(c: any): any
             return
         end
         local x0, lw, cw = 22 * u, math.min(684 * u, w * 0.534), math.min(466 * u, w * 0.364)
-        L.path(x0, 32 * u, "Open Mic", P.place, a)
+        L.path(x0, 32 * u, tr("Open Mic"), if P.place then tr(P.place) else nil, a)
         draw_tabs(x0, lw + 11 * u, 63 * u, a)
         draw_list(g, x0, 100 * u, lw, a)
 
@@ -286,23 +292,23 @@ function Page.new(c: any): any
             local beat = if mine and live.pos then true else false
             local got = c.best(s.id)
             local best = if got and got[level.id] then got[level.id] else { 0, 0 }
-            local rows = { { "Difficulty", function(right: number, cy: number)
+            local rows = { { tr("Difficulty"), function(right: number, cy: number)
                 right -= L.put("body", 17, right, cy, "<   >", LIGHT, a, 2) + 14 * u
                 right -= L.put("body", 13.5, right, cy, string.format("%d / %d", P.level, #c.levels), GREY, a, 2) + 12 * u
-                right -= L.put("body", 17, right, cy, level.name, LIGHT, a, 2) + 10 * u
+                right -= L.put("body", 17, right, cy, tr(level.name), LIGHT, a, 2) + 10 * u
                 L.slanted(right - 11 * u, cy - 5 * u, 11 * u, 10 * u, L.LEVELS[P.level], a)
             end } } :: { any }
             if level.id ~= "watch" then
-                table.insert(rows, { "Your best", if best[1] > 0 then function(right: number, cy: number)
+                table.insert(rows, { tr("Your best"), if best[1] > 0 then function(right: number, cy: number)
                     L.stars(right, cy, 13 * u, best[2], LIGHT, a)
                     L.put("body", 17, right - 86 * u, cy, c.commas(best[1]), LIGHT, a, 2)
-                end else "Not played yet" })
-                table.insert(rows, { "Notes", if mine then tostring(live.notes) else "" })
+                end else tr("Not played yet") })
+                table.insert(rows, { tr("Notes"), if mine then tostring(live.notes) else "" })
             end
-            table.insert(rows, { "Length", string.format("%d:%02d", s.length // 60, s.length % 60) })
-            table.insert(rows, { "Tempo", string.format("%.0f BPM", s.bpm) })
+            table.insert(rows, { tr("Length"), string.format("%d:%02d", s.length // 60, s.length % 60) })
+            table.insert(rows, { tr("Tempo"), string.format("%.0f BPM", s.bpm) })
             if g.mixed and s.station then
-                table.insert(rows, { "Station", s.station })
+                table.insert(rows, { tr("Station"), station(s.station) })
             end
             P.draw_card(w - 27 * u - cw, 100 * u, cw, s.title, s.by or "", rows, a, 62 * u, function(x: number, y: number, room: number)
                 -- The preview: what sounds at this moment, low notes at the left (festival.asi measures it)
@@ -318,7 +324,7 @@ function Page.new(c: any): any
                     rect(x + b * (room + 4 * u) / n, y + 46 * u - bh, (room + 4 * u) / n - 4 * u, bh, LIGHT[1], LIGHT[2], LIGHT[3], a * (if beat then 0.95 else 0.35))
                 end
             end)
-            tip = if level.id == "watch" then "The band plays by itself. No notes, no score." elseif mine and live.failed then "This song could not be read from the game." elseif beat then "Preview playing" else "Loading preview"
+            tip = if level.id == "watch" then tr("The band plays by itself. No notes, no score.") elseif mine and live.failed then tr("This song could not be read from the game.") elseif beat then tr("Preview playing") else tr("Loading preview")
         end
 
         local about = c.about() -- why songs are missing
@@ -327,19 +333,19 @@ function Page.new(c: any): any
         end
 
         -- What the buttons do
-        L.put("body", 17, x0, 691 * u, tip, LIGHT, a)
         local list = {}
         if i then
-            table.insert(list, { "Jump A-Z", button("letter_up"), button("letter_down") })
+            table.insert(list, { tr("Jump A-Z"), button("letter_up"), button("letter_down") })
         end
-        table.insert(list, { "Settings", button("buttons") })
+        table.insert(list, { tr("Settings"), button("buttons") })
         if i then
-            table.insert(list, { "Random", button("random") })
-            table.insert(list, { if c.favorite[SONGS[i].id] then "Remove favorite" else "Favorite", button("favorite") })
-            table.insert(list, { if level.id == "watch" then "Watch" else "Play", button("play") })
+            table.insert(list, { tr("Random"), button("random") })
+            table.insert(list, { if c.favorite[SONGS[i].id] then tr("Remove favorite") else tr("Favorite"), button("favorite") })
+            table.insert(list, { if level.id == "watch" then tr("Watch") else tr("Play"), button("play") })
         end
-        table.insert(list, { "Exit", button("back") })
-        L.prompts(w - 27 * u, 691 * u, list, P.pad, a)
+        table.insert(list, { tr("Exit"), button("back") })
+        local left = L.prompts(w - 27 * u, 691 * u, list, P.pad, a)
+        L.put("body", 17, x0, 691 * u, L.fit("body", 17, tip, left - x0), LIGHT, a)
     end
 
     -- The results: a card at the left, the band stays in view
@@ -349,11 +355,11 @@ function Page.new(c: any): any
         local a = math.min(1, t * 4)
         local x, cw = 22 * u - (1 - a) * 24 * u, 372 * u
         local rows = {} :: { any }
-        for _, q in ipairs({ { "Perfect", r.counts.PERFECT }, { "Great", r.counts.GREAT }, { "Good", r.counts.GOOD }, { "Missed", r.counts.MISS },
-            { "Accuracy", string.format("%.1f%%", r.accuracy * 100) }, { "Timing", r.timing or "" }, { "Best streak", r.best }, { "Overdrives", r.overs } }) do
+        for _, q in ipairs({ { tr("Perfect"), r.counts.PERFECT }, { tr("Great"), r.counts.GREAT }, { tr("Good"), r.counts.GOOD }, { tr("Missed"), r.counts.MISS },
+            { tr("Accuracy"), string.format("%.1f%%", r.accuracy * 100) }, { tr("Timing"), r.timing or "" }, { tr("Best streak"), r.best }, { tr("Overdrives"), r.overs } }) do
             table.insert(rows, { q[1], tostring(q[2]) })
         end
-        P.draw_card(x, 66 * u, cw, if r.full then "Full combo" elseif r.stars >= 3 then "Great show" else "Show's over", title .. ", " .. r.level, rows, a, 138 * u, function(ix: number, y: number, room: number)
+        P.draw_card(x, 66 * u, cw, if r.full then tr("Full combo") elseif r.stars >= 3 then tr("Great show") else tr("Show's over"), title .. "  /  " .. tr(r.level), rows, a, 138 * u, function(ix: number, y: number, room: number)
             for i = 1, 5 do -- one after another
                 local on = i <= r.stars and t > 0.35 + i * 0.22
                 local pop = if on then math.max(0, 1 - (t - 0.35 - i * 0.22) * 4) else 0
@@ -361,7 +367,7 @@ function Page.new(c: any): any
             end
             local count = math.clamp((t - 0.3) / 1.2, 0, 1)
             L.put("head", 60, ix, y + 78 * u, c.commas(r.score * (1 - (1 - count) ^ 3)), LIGHT, a)
-            L.put("body", 17, ix, y + 118 * u, if r.is_record then "New best" else "Your best: " .. c.commas(r.record), if r.is_record then L.GOLD else GREY, a)
+            L.put("body", 17, ix, y + 118 * u, if r.is_record then tr("New best") else tr("Your best: ") .. c.commas(r.record), if r.is_record then L.GOLD else GREY, a)
         end)
     end
     return P

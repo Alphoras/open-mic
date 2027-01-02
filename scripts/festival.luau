@@ -126,6 +126,7 @@ local JASON, LUCIA = 0x072B3FF4, 0xD058819F
 local IDLE_FLAGS = { 739, 903 } -- the idle stances VI Emotes turns off while posing
 
 local clock = vise.time.clock
+local tr = require("festival_locale")
 local kero = if vise.version and vise.version().engine == "luau (ViceHook)" then require("festival_kerosene") else nil
 
 local ui = {
@@ -207,6 +208,7 @@ local function send(msg: { [string]: any })
         engine.since = clock()
         if msg.cmd == "play" then
             engine.state.playing, engine.state.held = false, false
+            engine.state.smooth = nil
         elseif msg.cmd == "load" then
             engine.state.load = "loading"
         end
@@ -302,21 +304,21 @@ end
 function real.radio_note(): string? -- what the song page says about them
     local R = real.radio
     if #SONGS == 0 then
-        return "No radio songs: a file of Open Mic is missing. Install it again."
+        return tr("No radio songs: ") .. tr("a file of Open Mic is missing. Install it again.")
     elseif R.all == 0 and R.why ~= "list" then
         return nil
     elseif R.state == "looking" and clock() - real.asked > 4 then
-        return "Looking for the radio songs in your game's files."
+        return tr("Looking for the radio songs in your game's files.")
     elseif R.state == "searching" then
-        return string.format("Your game has another version. Looking for its radio songs: %d%%. This happens only once, and you can keep playing.", math.floor(R.done * 100))
+        return string.format(tr("Your game has another version. Looking for its radio songs: %d%%. This happens only once, and you can keep playing."), math.floor(R.done * 100))
     elseif R.state == "missing" then
-        return "No radio songs: " .. (if R.why == "file" then "the game's audio file (audio.rpf) was not found."
-            elseif R.why == "read" then "the game's audio file (audio.rpf) could not be opened."
-            elseif R.why == "version" then "your version of the game does not have them where Open Mic looks."
-            elseif R.why == "list" then "a file of Open Mic is missing. Install it again."
-            else "something went wrong. The details are in " .. (if kero then "ViceHook.log." else "vise.log."))
+        return tr("No radio songs: ") .. (if R.why == "file" then tr("the game's audio file (audio.rpf) was not found.")
+            elseif R.why == "read" then tr("the game's audio file (audio.rpf) could not be opened.")
+            elseif R.why == "version" then tr("your version of the game does not have them where Open Mic looks.")
+            elseif R.why == "list" then tr("a file of Open Mic is missing. Install it again.")
+            else tr("something went wrong. The details are in ") .. (if kero then "ViceHook.log." else "vise.log."))
     elseif R.state == "ready" and R.found < R.all then
-        return string.format("%d of %d radio songs are not in your version of the game.", R.all - R.found, R.all)
+        return string.format(tr("%d of %d radio songs are not in your version of the game."), R.all - R.found, R.all)
     end
     return nil
 end
@@ -339,7 +341,7 @@ function real.hello(): boolean
 end
 local function start_engine(): boolean
     if not real.hello() then
-        show("festival.asi did not answer. Install Open Mic again.")
+        show(tr("festival.asi did not answer. Install Open Mic again."))
         return false
     end
     real.bind()
@@ -361,11 +363,11 @@ local function start_engine(): boolean
         end
     end
     if engine.state.load ~= "ready" or engine.state.path ~= SONG then
-        show("This song could not be loaded: " .. tostring(engine.state.error))
+        show(tr("This song could not be loaded: ") .. tostring(engine.state.error))
         return false
     end
     if not engine.state.device then
-        show("No sound device was found.")
+        show(tr("No sound device was found."))
         return false
     end
     return true
@@ -1481,7 +1483,7 @@ function real.hunted(): boolean
     if real.law or (real.stars() or 0) == 0 then
         return false
     end
-    show("The police are after you. Lose them first.")
+    show(tr("The police are after you. Lose them first."))
     return true
 end
 vise.on_tick(function()
@@ -1571,7 +1573,7 @@ local function set_stage(): boolean
         end
     end
     if not pose.ready then
-        show(if kero then "Open Mic Pose did not answer. Restart the game and check ViceHook.log."
+        show(if kero then tr("Open Mic Pose did not answer. Restart the game and check ViceHook.log.")
             else "vi-emotes-pose.asi, which moves the band, did not answer. Install Open Mic again.")
         return false
     end
@@ -1579,12 +1581,12 @@ local function set_stage(): boolean
         local a, b, c = string.match(pose.version, "^(%d+)%.(%d+)%.(%d+)")
         local old = a ~= nil and tonumber(a) * 1000000 + tonumber(b) * 1000 + tonumber(c) < 1000059
         say("vi-emotes-pose " .. pose.version .. " cannot read the band's movements; it takes 1.0.59 or newer, tested with 1.0.64")
-        show(if old then "Your VI Emotes is too old for the band. Update it to 2.0.1 or newer." else "VI Emotes can't read the band's movements. Install the newest Open Mic.")
+        show(if old then tr("Your VI Emotes is too old for the band. Update it to 2.0.1 or newer.") else tr("VI Emotes can't read the band's movements. Install the newest Open Mic."))
         return false
     end
     local okm, busy = pcall(vise.gameui.mission_flag)
     if okm and busy == true then
-        show("You are on a mission. Try again in free roam.")
+        show(tr("You are on a mission. Try again in free roam."))
         return false
     end
     if real.hunted() then
@@ -1592,19 +1594,19 @@ local function set_stage(): boolean
     end
     local ok, me = call("PLAYER::PLAYER_PED_ID", "->h")
     if not ok or not exists(me) then
-        show("There is no player character right now.")
+        show(tr("There is no player character right now."))
         return false
     end
     local why = trouble_of(me, true)
     if why then
-        show("You are " .. why .. ". Stand on open, flat ground.")
+        show(tr("You are ") .. tr(why) .. tr(". Stand on open, flat ground."))
         return false
     end
     local x, y, z = coords(me)
     local okf, fx, fy = call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", me)
     local okh, facing = call("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
     if not x or not okf or not okh then
-        show("Could not read where you stand.")
+        show(tr("Could not read where you stand."))
         return false
     end
     local len = math.max(0.01, math.sqrt(fx * fx + fy * fy))
@@ -1627,7 +1629,7 @@ local function set_stage(): boolean
         return true
     end
     if spot.slope > 1.5 then
-        show("The ground is too steep here. Go to a street, a car park or the beach.")
+        show(tr("The ground is too steep here. Go to a street, a car park or the beach."))
         return false
     end
     local floor_z = if spot.deck or spot.real then spot.top else spot.base
@@ -1722,7 +1724,7 @@ local function set_stage(): boolean
         return true
     end
     if not stage.report() then
-        show("The stage could not be put up here.")
+        show(tr("The stage could not be put up here."))
         return false
     end
     stage.settle()
@@ -1998,7 +2000,7 @@ local function press(lane: number, t: number, only: number?, exact: boolean?)
             g.streak += 1
             g.best = math.max(g.best, g.streak)
             if g.streak % 50 == 0 then
-                real.meters.cheer(g, g.streak .. " IN A ROW")
+                real.meters.cheer(g, g.streak .. tr(" IN A ROW"))
             end
             local mult = mult_of(g.streak)
             if mult > before then
@@ -2193,7 +2195,7 @@ local function dancers_trouble(): string?
         local a = actors[i]
         local why = if exists(a.h) then trouble_of(a.h, false) else "gone"
         if why and a.role == "player" then
-            return "You are " .. why
+            return tr("You are ") .. tr(why)
         elseif why and a.extra then
             if a.role == "partner" then
                 stage.put_away("bass")
@@ -2465,7 +2467,7 @@ local function play_song()
             local stars = stars_of(g.score)
             if stars > g.stars then
                 g.stars, g.star_at = stars, clock()
-                real.meters.cheer(g, if stars == 1 then "FIRST STAR" else stars .. " STARS")
+                real.meters.cheer(g, if stars == 1 then tr("FIRST STAR") else stars .. tr(" STARS"))
                 real.cheer(1, 0.8)
             end
             looks += 1
@@ -2480,7 +2482,7 @@ local function play_song()
             end
             local why = dancers_trouble()
             if why then
-                show(why .. ", so the song stopped.")
+                show(why .. tr(", so the song stopped."))
                 return
             end
         end
@@ -2530,7 +2532,7 @@ local function play_song()
     }
     ui.mode = if watching then "bow" else "results"
     local late, late_spread = stats(g.errors)
-    results.timing = if math.abs(late) < 5 then "On the beat" else string.format("%.0f ms %s", math.abs(late), if late < 0 then "early" else "late")
+    results.timing = if math.abs(late) < 5 then tr("On the beat") else string.format("%.0f ms %s", math.abs(late), if late < 0 then tr("early") else tr("late"))
     say(string.format("score %d (%.0f%% of the best possible), %d stars, hit %d of %d, best streak %d", score, share * 100,
         results.stars, hits, #TRACK.notes, g.best))
     say(string.format("perfect %d, great %d, good %d, missed %d; %d overdrives; hits %+.0f ms from the beat, spread %.0f ms", g.counts.PERFECT,
@@ -2606,7 +2608,7 @@ list_favorites()
 -- Songs with a taste of each, difficulty, controller layout. Plays the chosen one when asked to.
 local function open_menu()
     if not real.hello() then
-        show("festival.asi did not answer. Install Open Mic again.")
+        show(tr("festival.asi did not answer. Install Open Mic again."))
         return
     end
     take_control(true) -- the arrows and the D-pad belong to the menu now
@@ -3271,7 +3273,12 @@ end
 real.remember()
 real.look = require("festival_look")
 real.look.start({ rect = vise.ui.draw_rect, image = vise.ui.draw_image, plain = function(...) real.plain(...) end })
+function real.station(name: string): string
+    if name == "Score" and kero and kero.chinese then return "游戏配乐" end
+    return tr(name)
+end
 real.page = require("festival_song_page").new({
+    station = real.station,
     rect = vise.ui.draw_rect, image = vise.ui.draw_image, songs = SONGS, levels = LEVELS, favorite = favorite,
     text = function(...) real.text(...) end,
     plain = function(...) real.plain(...) end,
@@ -3301,17 +3308,17 @@ real.screens = require("festival_screens").new({
     now = function() -- for the menu in the middle of a song
         local at, g = real.break_at or 0, real.game()
         local name, by = string.match(TRACK.title, "^(.-) %- (.+)$")
-        local rows = { { "Difficulty", LEVEL.name }, { "Time", real.meters.time(at) .. " / " .. real.meters.time(TRACK.length) } }
+        local rows = { { tr("Difficulty"), tr(LEVEL.name) }, { tr("Time"), real.meters.time(at) .. " / " .. real.meters.time(TRACK.length) } }
         if LEVEL.id ~= "watch" then
-            table.insert(rows, 2, { "Score", real.commas(math.floor(g.score + 0.5)) })
+            table.insert(rows, 2, { tr("Score"), real.commas(math.floor(g.score + 0.5)) })
         end
         return { title = name or TRACK.title, by = by or "", share = math.clamp(at / TRACK.length, 0, 1), rows = rows }
     end,
     loading = function()
         local name, by = string.match(TRACK.title, "^(.-) %- (.+)$")
         local i = table.find(LEVELS, LEVEL) or 2
-        return { travel = ui.travel, place = real.near and real.near.name, station = if TRACK.where == "" then "Practice" else string.gsub(TRACK.where, ": $", ""),
-            title = name or TRACK.title, by = by or "", level = LEVEL.name, level_rgb = if i <= 4 then LANE_RGB[({ 4, 1, 3, 2 })[i]] else { 0.8, 0.78, 0.92 },
+        return { travel = ui.travel, place = real.near and real.near.name, station = if TRACK.where == "" then tr("Practice") else real.station((string.gsub(TRACK.where, ": $", ""))),
+            title = name or TRACK.title, by = by or "", level = tr(LEVEL.name), level_rgb = if i <= 4 then LANE_RGB[({ 4, 1, 3, 2 })[i]] else { 0.8, 0.78, 0.92 },
             notes = if LEVEL.id ~= "watch" then tostring(#TRACK.notes) else nil,
             progress = real.step[1], step = if ui.travel then "" else real.step[2] }
     end,
@@ -3423,7 +3430,8 @@ function real.tabs(): ({ any }, number)
     if #tabs == 2 then -- not one song: the reason, in place of a list
         local searching = real.radio.state == "searching"
         return { { name = "Songs", songs = {}, at = 1, empty = if searching then "Looking for songs" else "No radio songs", why = true, how = function()
-            local why = string.gsub(real.radio_note() or "", "^No radio songs: ", "")
+            local why = string.gsub(real.radio_note() or "", "^" .. tr("No radio songs: "), "")
+            if kero and kero.chinese then return why end
             return string.upper(string.sub(why, 1, 1)) .. string.sub(why, 2)
         end } }, 1
     end
@@ -3432,7 +3440,7 @@ end
 
 local function pick_song()
     if not real.hello() then
-        show("festival.asi did not answer. Install Open Mic again.")
+        show(tr("festival.asi did not answer. Install Open Mic again."))
         return
     end
     if real.hunted() then
@@ -3663,7 +3671,7 @@ vise.on_tick(function()
             end
             if not ok then
                 say("ERROR: " .. tostring(err))
-                show("Something went wrong in Open Mic. The details are in " .. (if kero then "ViceHook.log." else "vise.log."))
+                show(tr("Something went wrong in Open Mic. The details are in ") .. (if kero then "ViceHook.log." else "vise.log."))
             end
             local done = results ~= nil
             ui.mode = if wanted == "9" then "loading" elseif done then "results" else "off"
@@ -3742,6 +3750,10 @@ end)
 -- ---------------------------------------------------------------------------
 
 local rect, line, rich = vise.ui.draw_rect, vise.ui.draw_line, vise.ui.draw_text_px
+local highway = kero and kero.highway
+local roadDepth, roadTop, roadStrike, roadEnd = 3.2, 0.50, 0.88, 0.93
+local roadFar = 1 / (1 + roadDepth)
+local roadBottom = roadFar + (1 - roadFar) * (roadEnd - roadTop) / (roadStrike - roadTop)
 
 -- The overlay's own letters are made for 40 pixels at most and blur above that. Bigger ones come from a font of ours, made at
 -- the size they are shown in. VISE makes all its letters anew for every size that is asked for, and the game stands still for
@@ -3846,6 +3858,7 @@ do
     end
 end
 local function star(x: number, y: number, r: number, c: { number }, a: number)
+    if highway and highway.star(x, y, r, c, a) then return end
     local h = math.ceil(r * 1.81 / 18)
     for _, s in ipairs(STAR) do
         rect(x + s[1] * r, math.floor(y + s[2] * r), s[3] * r, h, c[1], c[2], c[3], a)
@@ -3853,7 +3866,7 @@ local function star(x: number, y: number, r: number, c: { number }, a: number)
 end
 
 real.meters = require("festival_meters").new({
-    rect = rect, text = text, star = star, commas = commas, windows = WINDOWS, stars = STARS,
+    rect = if highway then highway.rect else rect, text = text, star = star, commas = commas, windows = WINDOWS, stars = STARS,
 })
 
 local function draw_eye_round(w: number, h: number, now: number)
@@ -3873,9 +3886,10 @@ local function draw_highway(w: number, h: number, now: number)
     local g = game
     local t = clock()
     local cx = w * 0.5
-    local top, strike = h * 0.50, h * 0.88
+    local top, strike = h * roadTop, h * roadStrike
     local half = h * 0.29 -- half the width of the road at the strike line
-    local depth = 3.2
+    local depth = roadDepth
+    local capsule = if highway then highway.rect else rect
     local mult = mult_of(g.streak)
     local mc = if g.over then OVER_RGB else MULT_RGB[mult]
     -- 0 = the strike line, 1 = the far end
@@ -3885,14 +3899,16 @@ local function draw_highway(w: number, h: number, now: number)
     end
 
     -- The road. It breathes with the beat, and goes red for a moment when a multiplier is lost.
-    local bottom = strike + h * 0.05
-    local far = 1 / (1 + depth)
+    local bottom = h * roadEnd
+    local far = roadFar
     local beat = (now - TRACK.first_beat) / BEAT
     local pulse = math.max(0, 1 - (beat % 1) * 2.2) * (0.05 + 0.05 * (mult - 1) + (if g.over then 0.10 else 0))
     local hurt = math.max(0, 1 - (t - g.broke_at) * 2.5) * 0.35
-    local sb = far + (1 - far) * (bottom - top) / (strike - top)
+    local sb = roadBottom
     local rr, rg, rb = 0.03 + pulse * mc[1] + hurt, 0.02 + pulse * mc[2], 0.08 + pulse * mc[3]
-    if not vise.ui.draw_image("festival/road.png", cx - half * sb, top, half * sb * 2, bottom - top, rr, rg, rb, 1) then
+    local drawn = if kero then highway and highway.road(cx - half * sb, top, half * sb * 2, bottom - top, mc, pulse, hurt)
+        else vise.ui.draw_image("festival/road.png", cx - half * sb, top, half * sb * 2, bottom - top, rr, rg, rb, 1)
+    if not drawn then
         local rows = 160 -- without the picture: thin slices, whose steps are small
         for i = 0, rows - 1 do -- whole pixels, or the seams between rows show
             local y0 = math.floor(top + (bottom - top) * i / rows)
@@ -3914,22 +3930,26 @@ local function draw_highway(w: number, h: number, now: number)
             local side = if i % 2 == 0 then -1 else 1
             local x = cx + side * (half * s0 + h * (0.004 + 0.022 * ((i * 53 % 17) / 17) * (0.4 + up)))
             local size = h * 0.007 * (1.3 - up)
-            rect(x - size / 2, bottom - (bottom - top) * up - size, size, size * 2.4, 1, 0.75 + 0.25 * (i % 3) / 2, 0.35, (1 - up) * 0.9, size / 2)
-        end
-    end
-
-    local first = math.ceil(beat)
-    for k = first, first + math.ceil(LOOKAHEAD / BEAT) do
-        local d = (TRACK.first_beat + k * BEAT - now) / LOOKAHEAD
-        if d >= 0 and d <= 1 then
-            local y, s = at(d)
-            local bar = k % 4 == 0
-            line(cx - half * s, y, cx + half * s, y, 1, 1, 1, (if bar then 0.42 else 0.16) * (1 - d * 0.7), if bar then 3 else 1.5)
+            capsule(x - size / 2, bottom - (bottom - top) * up - size, size, size * 2.4, 1, 0.75 + 0.25 * (i % 3) / 2, 0.35, (1 - up) * 0.9, size / 2)
         end
     end
 
     local lane_w = half * 2 / 4
     local colours = real.lane_rgb(ui.pad)
+    local smooth = kero and kero.scroll(engine, g, TRACK, PHRASE_OF, colours, now,
+        BEAT, LOOKAHEAD, offsets.picture / 1000, real.WAIT_ON_BUTTON)
+    if not smooth then
+        local first = math.ceil(beat)
+        for k = first, first + math.ceil(LOOKAHEAD / BEAT) do
+            local d = (TRACK.first_beat + k * BEAT - now) / LOOKAHEAD
+            if d >= 0 and d <= 1 then
+                local y, s = at(d)
+                local bar = k % 4 == 0
+                line(cx - half * s, y, cx + half * s, y, 1, 1, 1, (if bar then 0.42 else 0.16) * (1 - d * 0.7), if bar then 3 else 1.5)
+            end
+        end
+    end
+
     local function lane_x(l: number, s: number): number
         return cx + (l - 2.5) * lane_w * s
     end
@@ -3940,8 +3960,8 @@ local function draw_highway(w: number, h: number, now: number)
         local lit = math.max(if g.holding[l] then 1 elseif g.held[l] then 0.6 else 0, 1 - (t - g.flash[l]) * 5)
         local gw, gh = lane_w * 0.84, h * 0.030
         local x = lane_x(l, 1)
-        rect(x - gw / 2 - 3, strike - gh / 2 - 3, gw + 6, gh + 6, c[1], c[2], c[3], 0.25 + 0.6 * lit, gh / 2 + 3)
-        rect(x - gw / 2, strike - gh / 2, gw, gh, 0.05, 0.04, 0.10, 0.9 - 0.5 * lit, gh / 2)
+        capsule(x - gw / 2 - 3, strike - gh / 2 - 3, gw + 6, gh + 6, c[1], c[2], c[3], 0.25 + 0.6 * lit, gh / 2 + 3)
+        capsule(x - gw / 2, strike - gh / 2, gw, gh, 0.05, 0.04, 0.10, 0.9 - 0.5 * lit, gh / 2)
         text(x, strike + h * 0.021, label(l), h * 0.023, WHITE, 0.8, 2, 1)
     end
 
@@ -3953,82 +3973,84 @@ local function draw_highway(w: number, h: number, now: number)
         end
         last = i
     end
-    for i = last, g.first, -1 do
-        local n = TRACK.notes[i]
-        local what = g.done[i]
-        local c = colours[n[2]]
-        local d = (n[1] - now) / LOOKAHEAD
-        if n[3] > 0 and n[1] + n[3] > now then -- the tail of a hold note
-            local a, b = math.max(0, d), math.min(1, (n[1] + n[3] - now) / LOOKAHEAD)
-            local h_now = g.holding[n[2]]
-            local on = h_now ~= nil and h_now.note == i
-            local alpha = if what == "miss" or g.dropped[i] then 0.18 elseif on then 0.95 else 0.6
-            -- One shape: its sides are straight lines on the screen, as the road's are. Filled a few points at a time,
-            -- and two soft lines along the sides cover the steps.
-            local y0, s0 = at(a)
-            local y1, s1 = at(b)
-            local wide = lane_w * (if on then 0.42 else 0.30) / 2
-            local rows = math.max(1, math.ceil((y0 - y1) / math.max(2, h / 480)))
-            local x0, x1 = lane_x(n[2], s0), lane_x(n[2], s1)
-            for p = 0, rows - 1 do
-                local q = (p + 0.5) / rows
-                local yb, yt = math.floor(y0 + (y1 - y0) * p / rows), math.floor(y0 + (y1 - y0) * (p + 1) / rows) -- whole points: no seams
-                local x, half_w = x0 + (x1 - x0) * q, wide * (s0 + (s1 - s0) * q)
-                rect(x - half_w, yt, half_w * 2, yb - yt, c[1], c[2], c[3], alpha)
+    if not smooth then
+        for i = last, g.first, -1 do
+            local n = TRACK.notes[i]
+            local what = g.done[i]
+            local c = colours[n[2]]
+            local d = (n[1] - now) / LOOKAHEAD
+            if n[3] > 0 and n[1] + n[3] > now then -- the tail of a hold note
+                local a, b = math.max(0, d), math.min(1, (n[1] + n[3] - now) / LOOKAHEAD)
+                local h_now = g.holding[n[2]]
+                local on = h_now ~= nil and h_now.note == i
+                local alpha = if what == "miss" or g.dropped[i] then 0.18 elseif on then 0.95 else 0.6
+                -- One shape: its sides are straight lines on the screen, as the road's are. Filled a few points at a time,
+                -- and two soft lines along the sides cover the steps.
+                local y0, s0 = at(a)
+                local y1, s1 = at(b)
+                local wide = lane_w * (if on then 0.42 else 0.30) / 2
+                local rows = math.max(1, math.ceil((y0 - y1) / math.max(2, h / 480)))
+                local x0, x1 = lane_x(n[2], s0), lane_x(n[2], s1)
+                for p = 0, rows - 1 do
+                    local q = (p + 0.5) / rows
+                    local yb, yt = math.floor(y0 + (y1 - y0) * p / rows), math.floor(y0 + (y1 - y0) * (p + 1) / rows) -- whole points: no seams
+                    local x, half_w = x0 + (x1 - x0) * q, wide * (s0 + (s1 - s0) * q)
+                    rect(x - half_w, yt, half_w * 2, yb - yt, c[1], c[2], c[3], alpha)
+                end
+                for side = -1, 1, 2 do
+                    line(x0 + side * wide * s0, y0, x1 + side * wide * s1, y1, c[1], c[2], c[3], alpha, math.max(2, h / 480))
+                end
             end
-            for side = -1, 1, 2 do
-                line(x0 + side * wide * s0, y0, x1 + side * wide * s1, y1, c[1], c[2], c[3], alpha, math.max(2, h / 480))
+            -- A press shows some 70 ms later: the game finishes its picture first, and frame generation holds it back. So a note
+            -- waits on its button that long, and the flash meets it there. What you do not hit then falls off as before.
+            if d < 0 then
+                d = math.min(0, d + real.WAIT_ON_BUTTON / LOOKAHEAD)
+            end
+            if what ~= "hit" and d > -0.08 and d <= 1 then
+                local y, s = at(math.max(-0.08, d))
+                local gw, gh = lane_w * 0.80 * s, h * 0.034 * s
+                local fade = math.min(1, (1 - d) * 6) * (if what == "miss" then 0.3 else 1)
+                local x = lane_x(n[2], s)
+                local phrase = g.phrases[PHRASE_OF[i] or 0]
+                if phrase and not phrase.lost and what ~= "miss" then -- a glowing one: white, in a ring of its lane's colour
+                    local glow = 0.5 + 0.3 * math.sin(t * 9 + i)
+                    capsule(x - gw * 0.56, y - gh * 0.72, gw * 1.12, gh * 1.44, c[1], c[2], c[3], fade * glow, gh * 0.72)
+                    c = { 0.92, 0.96, 1.0 }
+                end
+                capsule(x - gw / 2, y - gh / 2 + gh * 0.22, gw, gh, c[1] * 0.4, c[2] * 0.4, c[3] * 0.4, fade, gh / 2)
+                capsule(x - gw / 2, y - gh / 2, gw, gh * 0.86, c[1], c[2], c[3], fade, gh / 2)
+                capsule(x - gw * 0.36, y - gh * 0.36, gw * 0.72, gh * 0.20, 1, 1, 1, fade * 0.65, gh * 0.1)
             end
         end
-        -- A press shows some 70 ms later: the game finishes its picture first, and frame generation holds it back. So a note
-        -- waits on its button that long, and the flash meets it there. What you do not hit then falls off as before.
-        if d < 0 then
-            d = math.min(0, d + real.WAIT_ON_BUTTON / LOOKAHEAD)
-        end
-        if what ~= "hit" and d > -0.08 and d <= 1 then
-            local y, s = at(math.max(-0.08, d))
-            local gw, gh = lane_w * 0.80 * s, h * 0.034 * s
-            local fade = math.min(1, (1 - d) * 6) * (if what == "miss" then 0.3 else 1)
-            local x = lane_x(n[2], s)
-            local phrase = g.phrases[PHRASE_OF[i] or 0]
-            if phrase and not phrase.lost and what ~= "miss" then -- a glowing one: white, in a ring of its lane's colour
-                local glow = 0.5 + 0.3 * math.sin(t * 9 + i)
-                rect(x - gw * 0.56, y - gh * 0.72, gw * 1.12, gh * 1.44, c[1], c[2], c[3], fade * glow, gh * 0.72)
-                c = { 0.92, 0.96, 1.0 }
-            end
-            rect(x - gw / 2, y - gh / 2 + gh * 0.22, gw, gh, c[1] * 0.4, c[2] * 0.4, c[3] * 0.4, fade, gh / 2)
-            rect(x - gw / 2, y - gh / 2, gw, gh * 0.86, c[1], c[2], c[3], fade, gh / 2)
-            rect(x - gw * 0.36, y - gh * 0.36, gw * 0.72, gh * 0.20, 1, 1, 1, fade * 0.65, gh * 0.1)
-        end
-    end
 
-    -- a burst where a note was hit, and a glow while one is held
-    for l = 1, 4 do
-        local c = colours[l]
-        local age = (t - g.burst[l]) / 0.28
-        local x = lane_x(l, 1)
-        if age < 1 then
-            local r = lane_w * (0.35 + 0.55 * age)
-            rect(x - r, strike - r * 0.55, r * 2, r * 1.1, c[1], c[2], c[3], 0.45 * (1 - age), r * 0.55)
-            local r2 = lane_w * 0.32 * (1 - age)
-            rect(x - r2, strike - r2 * 0.7, r2 * 2, r2 * 1.4, 1, 1, 1, 0.8 * (1 - age), r2 * 0.7)
-        elseif g.holding[l] then
-            local r = lane_w * (0.42 + 0.05 * math.sin(t * 24))
-            rect(x - r, strike - r * 0.5, r * 2, r, c[1], c[2], c[3], 0.35, r * 0.5)
+        -- a burst where a note was hit, and a glow while one is held
+        for l = 1, 4 do
+            local c = colours[l]
+            local age = (t - g.burst[l]) / 0.28
+            local x = lane_x(l, 1)
+            if age < 1 then
+                local r = lane_w * (0.35 + 0.55 * age)
+                capsule(x - r, strike - r * 0.55, r * 2, r * 1.1, c[1], c[2], c[3], 0.45 * (1 - age), r * 0.55)
+                local r2 = lane_w * 0.32 * (1 - age)
+                capsule(x - r2, strike - r2 * 0.7, r2 * 2, r2 * 1.4, 1, 1, 1, 0.8 * (1 - age), r2 * 0.7)
+            elseif g.holding[l] then
+                local r = lane_w * (0.42 + 0.05 * math.sin(t * 24))
+                capsule(x - r, strike - r * 0.5, r * 2, r, c[1], c[2], c[3], 0.35, r * 0.5)
+            end
         end
     end
 
     if now < g.ready_until then
-        text(cx, h * 0.62, "GET READY", h * 0.05, WHITE, math.min(1, (g.ready_until - now) * 2), 2, 1)
+        text(cx, h * 0.62, tr("GET READY"), h * 0.05, WHITE, math.min(1, (g.ready_until - now) * 2), 2, 1)
     end
     -- what the last press was worth
     local age = t - g.word_at
     if age < 0.5 then
         local c = if g.word == "MISS" or g.word == "WRONG STRUM" then RED elseif g.word == "PERFECT" then GOLD else WHITE
         -- over the far end of the road, where no note is ever under it
-        text(cx, top - h * 0.066 - age * h * 0.012, g.word, h * 0.034, c, math.min(1, 2 - age * 4), 2, 1)
+        text(cx, top - h * 0.066 - age * h * 0.012, tr(g.word), h * 0.034, c, math.min(1, 2 - age * 4), 2, 1)
         if g.word == "GREAT" or g.word == "GOOD" then
-            text(cx, top - h * 0.030 - age * h * 0.012, if g.off < 0 then "early" else "late", h * 0.021, SOFT, math.min(1, 2 - age * 4), 1, 1)
+            text(cx, top - h * 0.030 - age * h * 0.012, if g.off < 0 then tr("early") else tr("late"), h * 0.021, SOFT, math.min(1, 2 - age * 4), 1, 1)
         end
     end
 
@@ -4036,7 +4058,7 @@ local function draw_highway(w: number, h: number, now: number)
     local doubled = worth(g) / mult
     real.meters.power(cx - half * 1.18, strike, h, g, {
         worth = worth(g), colour = mc, share = if mult >= MAX_MULT then 1 else (g.streak % STREAK_STEP) / STREAK_STEP,
-        next = if mult >= MAX_MULT then "Top multiplier" else string.format("%d more for x%d", STREAK_STEP - g.streak % STREAK_STEP, (mult + 1) * doubled),
+        next = if mult >= MAX_MULT then tr("Top multiplier") else string.format(tr("%d more for x%d"), STREAK_STEP - g.streak % STREAK_STEP, (mult + 1) * doubled),
         over = OVER_RGB, from = OVER_FROM, button = label(5),
     })
     local since = t - g.over_at
@@ -4045,7 +4067,7 @@ local function draw_highway(w: number, h: number, now: number)
         if flash > 0 then
             rect(0, 0, w, h, 1, 0.9, 0.55, flash)
         end
-        text(cx, h * 0.33 - since * h * 0.02, "OVERDRIVE!", h * (0.085 + 0.03 * math.max(0, 1 - since * 5)), OVER_RGB, math.min(1, (1.3 - since) * 2.5), 2, 1)
+        text(cx, h * 0.33 - since * h * 0.02, tr("OVERDRIVE!"), h * (0.085 + 0.03 * math.max(0, 1 - since * 5)), OVER_RGB, math.min(1, (1.3 - since) * 2.5), 2, 1)
     end
 
     -- right: score, accuracy, streak, the stars and the way to the next one; below the lanes: early or late
@@ -4054,7 +4076,7 @@ local function draw_highway(w: number, h: number, now: number)
     real.meters.banner(cx, h, g)
     local rest = if beat >= 0 then real.meters.rest(g, TRACK.notes, now, LOOKAHEAD) else nil
     if rest then
-        text(cx, h * 0.62, "Next notes in " .. math.ceil(rest), h * 0.030, WHITE, 0.85, 2, 1)
+        text(cx, h * 0.62, tr("Next notes in ") .. math.ceil(rest), h * 0.030, WHITE, 0.85, 2, 1)
     end
 
     -- the count before the first note
@@ -4072,7 +4094,7 @@ local function draw_highway(w: number, h: number, now: number)
         for i = g.first, last do
             local phrase = g.phrases[PHRASE_OF[i] or 0]
             if phrase and not phrase.lost then
-                text(cx, h * 0.345, "Hit every glowing note to charge your overdrive", h * 0.027, OVER_RGB, 0.95, 2, 1)
+                text(cx, h * 0.345, tr("Hit every glowing note to charge your overdrive"), h * 0.027, OVER_RGB, 0.95, 2, 1)
                 break
             end
         end
@@ -4246,7 +4268,9 @@ end
 -- evenly spaced. Notes placed by the time of drawing would stand still for two pictures and then jump.
 -- So each picture gets an evenly spaced time, which follows the real clock on average.
 local pace = { shown = 0.0, last = 0.0, step = 0.0, n = 0, times = {} :: { number } }
-local PACE_WINDOW = 24 -- pictures; whole bursts at 2x, 3x, 4x and 6x
+-- ViceLuau runs one HUD callback per script frame. Filter short jitter
+-- without averaging across 24 game frames when the update rate changes.
+local PACE_WINDOW = if kero then 4 else 24
 local function picture_time(t: number): number
     if t - pace.last > 0.25 then -- the first picture, or after a freeze
         pace.n, pace.step, pace.shown = 0, 0, t
@@ -4264,7 +4288,11 @@ local function picture_time(t: number): number
     end
     pace.shown += pace.step
     local off = t - pace.shown
-    pace.shown += if math.abs(off) > 0.1 then off else off * 0.05
+    if kero then
+        pace.shown = t - math.clamp(off * 0.6, -0.006, 0.006)
+    else
+        pace.shown += if math.abs(off) > 0.1 then off else off * 0.05
+    end
     return pace.shown
 end
 
@@ -4291,6 +4319,7 @@ local function draw_hud()
     if t0 - alive_at > (if ui.mode == "loading" then 1.5 elseif ui.mode == "song" and t0 - (real.menu_at or -9) > 1.5 then 0.75 else 0.25) then
         return
     end
+    if kero and ui.mode ~= "song" then kero.resetHudStats() end
     local shown = picture_time(t0)
     if ui.mode == "song" then
         if perf.pictures > 0 and #perf.moves < 40000 then
@@ -4305,7 +4334,9 @@ local function draw_hud()
             text(w * 0.5, h * 0.86, TRACK.title, h * 0.034, WHITE, math.clamp(TRACK.first_beat + 6 - now, 0, 1), 2, 1)
         end
         real.screens.draw_exit(w, h, ui.pad, real.exit_share or 0, real.break_button())
-        perf.draw_ms += (clock() - t0) * 1000
+        local drawMs = (clock() - t0) * 1000
+        perf.draw_ms += drawMs
+        if kero then kero.hudStats(t0, drawMs, engine.state, say) end
     elseif ui.mode == "results" and (busy or t0 < ui.note_until) then
         draw_results(w, h)
     elseif ui.mode == "menu" then
@@ -4321,8 +4352,8 @@ local function draw_hud()
     elseif ui.mode == "off" and real.near and not native.prompt_works and real.prompted then
         local bw, bx = h * 0.62, w * 0.5
         rect(bx - bw * 0.5, h * 0.80, bw, h * 0.092, 0.04, 0.03, 0.09, 0.82, 14)
-        text(bx, h * 0.810, "Open Mic: " .. real.near.name, h * 0.025, PINK, 1, 2, 1)
-        text(bx, h * 0.850, if vise.input.pad_connected() then "Press Cross or A to play" else "Press E to play", h * 0.0195, WHITE, 1, 1, 1)
+        text(bx, h * 0.810, tr("Open Mic") .. " / " .. tr(real.near.name), h * 0.025, PINK, 1, 2, 1)
+        text(bx, h * 0.850, if vise.input.pad_connected() then tr("Press Cross or A to play") else tr("Press E to play"), h * 0.0195, WHITE, 1, 1, 1)
     elseif ui.mode == "timing" then
         local now = song_now(shown)
         if now and timing.eye then
@@ -4369,6 +4400,13 @@ vise.ui.on_hud(function()
         real.fonts_again = if real.fonts_made then real.fonts_again + 1 else 0 -- another resolution: once more, there is no room for a third
         real.fonts_h = high
         real.make_fonts(high)
+    end
+    if highway and highway.warm then
+        local ok, err = pcall(highway.warm, roadFar / roadBottom, MULT_RGB, OVER_RGB, STAR)
+        if not ok then
+            highway.warm = nil
+            say("HUD cache unavailable: " .. tostring(err))
+        end
     end
     if real.pictures[1] then -- our pictures are read long before they are needed, one at a time
         pcall(vise.ui.draw_image, "festival/" .. table.remove(real.pictures) .. ".png", 0, 0, 1, 1, 1, 1, 1, 0.004)

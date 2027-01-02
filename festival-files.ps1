@@ -11,6 +11,7 @@ $FestivalFiles = [ordered]@{
     'scripts\lib\festival_stage_music.luau'        = 'scripts\lib\festival_stage_music.luau'
     'scripts\lib\festival_stage_zones.luau'        = 'scripts\lib\festival_stage_zones.luau'
     'scripts\lib\festival_look.luau'               = 'scripts\lib\festival_look.luau'
+    'scripts\lib\festival_locale.luau'             = 'scripts\lib\festival_locale.luau'
     'scripts\lib\festival_song_page.luau'          = 'scripts\lib\festival_song_page.luau'
     'scripts\lib\festival_screens.luau'            = 'scripts\lib\festival_screens.luau'
     'scripts\lib\festival_guitar.luau'             = 'scripts\lib\festival_guitar.luau'
@@ -58,6 +59,7 @@ if ($Kerosene) {
     $FestivalFiles['festival.asi'] = 'build\kerosene\festival.asi'
     $FestivalFiles['OpenMic.asi'] = 'build\kerosene\OpenMic.asi'
     $FestivalFiles['scripts\lib\festival_kerosene.luau'] = 'scripts\lib\festival_kerosene.luau'
+    $FestivalFiles['scripts\lib\festival_highway.luau'] = 'scripts\lib\festival_highway.luau'
     $FestivalFiles['OpenMicPose.asi'] = 'build\kerosene\OpenMicPose.asi'
 }
 function Get-FestivalManifest([string]$Bin) {

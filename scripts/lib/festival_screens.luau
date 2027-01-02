@@ -3,6 +3,7 @@
 local Screens = {}
 local clock = vise.time.clock
 local L = require("festival_look")
+local tr = require("festival_locale")
 local INK, LIGHT, GREY = L.INK, L.LIGHT, L.GREY
 
 -- What a lane can be put on. Left out are the buttons that do something else during a song: D-pad down (the menu),
@@ -144,7 +145,7 @@ function Screens.new(c: any): any
     -- At the bottom right during a song, where the game has its own prompts
     function M.draw_exit(w: number, h: number, pad: boolean, share: number, button: string)
         L.begin(h)
-        L.prompts(w - 27 * L.u, 691 * L.u, { { "Hold to pause or exit", if pad then button else "DELETE" } }, pad, 1, share)
+        L.prompts(w - 27 * L.u, 691 * L.u, { { tr("Hold to pause or exit"), if pad then button else "DELETE" } }, pad, 1, share)
     end
 
     local function draw_break(w: number, h: number)
@@ -152,10 +153,10 @@ function Screens.new(c: any): any
         L.begin(h)
         local u = L.u
         L.shade(w, h, a)
-        L.path(22 * u, 32 * u, "Open Mic", "Paused", a)
+        L.path(22 * u, 32 * u, tr("Open Mic"), tr("Paused"), a)
         local names = {}
         for i, r in ipairs(BREAK) do
-            names[i] = r[2]
+            names[i] = tr(r[2])
         end
         menu(22 * u, 100 * u, 324 * u, names, a, nil)
         local now = c.now()
@@ -164,7 +165,7 @@ function Screens.new(c: any): any
             rect(x, y + 2 * u, room, 3 * u, 1, 1, 1, 0.22 * a)
             rect(x, y + 2 * u, room * now.share, 3 * u, LIGHT[1], LIGHT[2], LIGHT[3], a)
         end)
-        L.prompts(w - 27 * u, 691 * u, { { "Select", P.button("play") }, { "Resume", P.button("back") } }, P.pad, a)
+        L.prompts(w - 27 * u, 691 * u, { { tr("Select"), P.button("play") }, { tr("Resume"), P.button("back") } }, P.pad, a)
     end
 
     local NAMES = { pad = "Controller buttons", own_pad = "Set custom buttons", strum = "Strumming", keys = "Keyboard keys", own_keys = "Set custom keys",
@@ -182,24 +183,24 @@ function Screens.new(c: any): any
         L.begin(h)
         local u = L.u
         backdrop(w, h, a)
-        L.path(22 * u, 32 * u, "Open Mic", "Settings", a)
+        L.path(22 * u, 32 * u, tr("Open Mic"), tr("Settings"), a)
         local cw = math.min(466 * u, w * 0.364)
         local cx = w - 27 * u - cw
         local q = M.capture
         if q then
             local n = #q.list + 1
             local col = if n == 5 then c.over else c.lanes[n]
-            L.put("head", 34, 22 * u, 190 * u, if n == 5 then "Now the overdrive" else string.format("Lane %d of 4, from the left", n), col, a)
-            L.put("body", 17, 22 * u, 228 * u, if q.pad then "Press the button you want for it." else "Press the key you want for it.", LIGHT, a)
+            L.put("head", 34, 22 * u, 190 * u, if n == 5 then tr("Now the overdrive") else string.format(tr("Lane %d of 4, from the left"), n), col, a)
+            L.put("body", 17, 22 * u, 228 * u, if q.pad then tr("Press the button you want for it.") else tr("Press the key you want for it."), LIGHT, a)
             lanes(22 * u, 270 * u, 52 * u, q.pad, q.list, a, c.lanes)
-            L.put("body", 13.5, 22 * u, 374 * u, if q.pad then "D-pad down stays free, because it opens the pause menu. Delete or a short wait cancels."
-                else "Keys the game needs during a song are left out. Delete cancels.", GREY, a)
+            L.put("body", 13.5, 22 * u, 374 * u, if q.pad then tr("D-pad down stays free, because it opens the pause menu. Delete or a short wait cancels.")
+                else tr("Keys the game needs during a song are left out. Delete cancels."), GREY, a)
             return
         end
         local info = set.info()
         local rows, names = if info.pad.guitar then GUITAR_ROWS else ROWS, {}
         for i, r in ipairs(rows) do
-            names[i] = NAMES[r]
+            names[i] = tr(NAMES[r])
         end
         menu(22 * u, 100 * u, math.min(684 * u, w * 0.534), names, a, function(i: number, on: boolean, right: number, cy: number)
             local row = rows[i]
@@ -209,29 +210,29 @@ function Screens.new(c: any): any
             local col = if on then INK else LIGHT
             right -= L.put("body", 17, right, cy, "<   >", col, a, 2) + 14 * u
             if row == "pad" or row == "keys" then
-                L.put("body", 17, right, cy, info[row].name, col, a, 2)
+                L.put("body", 17, right, cy, tr(info[row].name), col, a, 2)
             elseif row == "strum" then
-                L.put("body", 17, right, cy, if info.strum then "On" else "Off", col, a, 2)
+                L.put("body", 17, right, cy, if info.strum then tr("On") else tr("Off"), col, a, 2)
             else
                 right -= L.put("body", 13.5, right, cy, "/ 10", if on then INK else GREY, a, 2) + 7 * u
-                L.put("body", 17, right, cy, if info[row] == 0 then "Off" else tostring(info[row]), col, a, 2)
+                L.put("body", 17, right, cy, if info[row] == 0 then tr("Off") else tostring(info[row]), col, a, 2)
             end
         end)
         local row = rows[M.at]
-        L.put("head", 20, cx, 118 * u, NAMES[row], LIGHT, a)
+        L.put("head", 20, cx, 118 * u, tr(NAMES[row]), LIGHT, a)
         L.line(cx, 138 * u, cw, 2 * a)
-        for i, l in ipairs(L.wrap("body", 17, ABOUT[if row == "pad" and info.pad.guitar then "guitar" else row], cw)) do
+        for i, l in ipairs(L.wrap("body", 17, tr(ABOUT[if row == "pad" and info.pad.guitar then "guitar" else row]), cw)) do
             L.put("body", 17, cx, (138 + 25 * i) * u, l, LIGHT, a)
         end
         if row == "pad" or row == "own_pad" or row == "strum" or row == "keys" or row == "own_keys" then
             local pad = row == "pad" or row == "own_pad" or row == "strum"
             lanes(cx, 222 * u, 46 * u, pad, info[if pad then "pad" else "keys"].list, a)
         end
-        local list = { { "Back", P.button("back") } }
+        local list = { { tr("Back"), P.button("back") } }
         if string.sub(row, 1, 3) == "own" or row == "done" then
-            table.insert(list, 1, { "Select", P.button("play") })
+            table.insert(list, 1, { tr("Select"), P.button("play") })
         else
-            table.insert(list, 1, { "Change", P.button("left"), P.button("right") })
+            table.insert(list, 1, { tr("Change"), P.button("left"), P.button("right") })
         end
         L.prompts(w - 27 * u, 691 * u, list, P.pad, a)
     end
@@ -255,10 +256,10 @@ function Screens.new(c: any): any
         backdrop(w, h, a)
         local x = 22 * u
         local room = w - 2 * x
-        L.path(x, 32 * u, "Open Mic", q.place, a)
+        L.path(x, 32 * u, tr("Open Mic"), if q.place then tr(q.place) else nil, a)
         if q.travel then
-            L.put("body", 17, x, 196 * u, "On the way to", GREY, a)
-            L.put("head", 60, x, 244 * u, L.fit("head", 60, q.travel, room), LIGHT, a)
+            L.put("body", 17, x, 196 * u, tr("On the way to"), GREY, a)
+            L.put("head", 60, x, 244 * u, L.fit("head", 60, tr(q.travel), room), LIGHT, a)
         else
             local y = 200 * u
             for _, l in ipairs(L.wrap("head", 60, q.title, room)) do
@@ -268,29 +269,29 @@ function Screens.new(c: any): any
             L.put("body", 17, x, y - 14 * u, L.fit("body", 17, q.by, room), GREY, a)
             local tw = math.min(466 * u, room)
             y += 24 * u
-            for _, r in ipairs({ { "Station", q.station }, { "Difficulty", q.level }, { "Notes", q.notes } }) do
+            for _, r in ipairs({ { tr("Station"), q.station }, { tr("Difficulty"), q.level, q.level_rgb }, { tr("Notes"), q.notes } }) do
                 if r[2] then
                     L.rule(x, y, tw, a)
                     L.put("head", 20, x, y + 20.5 * u, r[1], LIGHT, a)
                     local vw = L.put("body", 17, x + tw, y + 20.5 * u, r[2], LIGHT, a, 2)
-                    if r[1] == "Difficulty" then
-                        L.slanted(x + tw - vw - 21 * u, y + 15.5 * u, 11 * u, 10 * u, q.level_rgb, a)
+                    if r[3] then
+                        L.slanted(x + tw - vw - 21 * u, y + 15.5 * u, 11 * u, 10 * u, r[3], a)
                     end
                     y += 40 * u
                 end
             end
             if q.notes then
                 lanes(x, y + 22 * u, 44 * u, pad, c.buttons(pad), a)
-                L.put("body", 13.5, x + 44 * u * 7.26 + 33 * u, y + 92 * u, "Overdrive", GREY, a, 1)
+                L.put("body", 13.5, x + 44 * u * 7.26 + 33 * u, y + 92 * u, tr("Overdrive"), GREY, a, 1)
             end
         end
         -- How far it is: glides to what is really done
         M.progress += (q.progress - M.progress) * 0.08
-        L.put("body", 17, x, 626 * u, q.step, LIGHT, a)
+        L.put("body", 17, x, 626 * u, tr(q.step), LIGHT, a)
         rect(x, 648 * u, room, 3 * u, 1, 1, 1, 0.20 * a)
         rect(x, 648 * u, math.max(3 * u, room * math.min(1, M.progress)), 3 * u, LIGHT[1], LIGHT[2], LIGHT[3], a)
         if not q.travel then
-            L.put("body", 17, x, 691 * u, L.fit("body", 17, TIPS[M.tip], room), GREY, a)
+            L.put("body", 17, x, 691 * u, L.fit("body", 17, tr(TIPS[M.tip]), room), GREY, a)
         end
     end
     return M

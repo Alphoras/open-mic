@@ -1,6 +1,6 @@
 -- Loaded only on ViceLuau. Keep the stage's request/poll/release protocol:
 -- Kerosene creates models on its worker fiber, never inside the event handler.
-local K = {}
+local K = { chinese = true }
 
 -- VISE 1.0.2.1 names missing from ViceLuau 0.40.0. Pass the full hex string
 -- so a 64-bit native id never passes through a Luau number.
@@ -32,6 +32,14 @@ local next_status, next_snapshot = 0, 0
 local last_reply = -10
 local action, show_stages = nil, false
 local open_until = 0
+local notesBlocked, sentNotes = false, false
+
+local function hideNotes()
+    if sentNotes then
+        pcall(vise.events.emit, "festival:cmd", { cmd = "hideNotes" })
+        sentNotes = false
+    end
+end
 
 local function send(msg)
     msg.session = session
@@ -52,12 +60,16 @@ vise.events.on("openmic.control", function(msg)
     if msg.cmd == "open" or msg.cmd == "stop" then
         action = msg.cmd
         open_until = clock() + 2
+    elseif msg.cmd == "notesOff" or msg.cmd == "notesOn" then
+        notesBlocked = msg.cmd == "notesOff"
+        if notesBlocked then hideNotes() end
     elseif msg.cmd == "markers" then
         show_stages = true
     elseif msg.cmd == "hide" then
         show_stages = false
     elseif msg.cmd == "alive" then
         last_reply = clock()
+        K.chinese = msg.lang ~= "en"
     end
 end)
 
@@ -131,6 +143,80 @@ function K.native(name, arg, x, y, z, heading)
         x = x, y = y, z = z, heading = if ped then heading else 0 })
     requests[next_id] = { state = 1 }
     return next_id
+end
+
+if vise.ui.canvas_create and vise.ui.canvas_update and vise.ui.canvas_draw and buffer then
+    K.highway = require("festival_highway")
+end
+
+-- Send a little more than the visible chart so notes can enter the road
+-- during a slow frame. The native side reports readiness through the usual poll.
+function K.scroll(engine, g, track, phraseOf, colours, now, beat, ahead, offset, wait)
+    local state = engine.state
+    if notesBlocked or not state or not state.playing or state.held or state.smooth == nil
+        or clock() - engine.at > 0.55 then
+        hideNotes()
+        return false
+    end
+    local parts = { string.format("%.6f %.6f %.6f %.6f %.6f", track.first_beat, beat, ahead, offset, wait) }
+    for lane = 1, 4 do
+        local c = colours[lane]
+        parts[lane + 1] = string.format("%.3f %.3f %.3f %.6f %d", c[1], c[2], c[3], g.burst[lane], if g.holding[lane] then 1 else 0)
+    end
+    local count = 0
+    for i = g.first, #track.notes do
+        local n = track.notes[i]
+        if n[1] > now + ahead + 0.70 then break end
+        local what, held = g.done[i], g.holding[n[2]]
+        local phrase = g.phrases[phraseOf[i] or 0]
+        local flags = if what == "hit" then 1 elseif what == "miss" then 2 else 0
+        if g.dropped[i] then flags += 4 end
+        if held and held.note == i then flags += 8 end
+        if phrase and not phrase.lost and what ~= "miss" then flags += 16 end
+        count += 1
+        if count > 512 then
+            hideNotes()
+            return false
+        end
+        parts[6 + count] = string.format("%.6f %.6f %d %d %d", n[1], n[3], n[2], i, flags)
+    end
+    parts[6] = tostring(count)
+    local ok = pcall(vise.events.emit, "festival:cmd", { cmd = "highway", data = table.concat(parts, " "), active = state.smooth })
+    if not ok then
+        hideNotes()
+        return false
+    end
+    sentNotes = true
+    return state.smooth
+end
+
+-- Count HUD updates, not the game's presented or generated frames.
+local sample = nil
+function K.resetHudStats()
+    hideNotes()
+    sample = nil
+end
+
+function K.hudStats(now, drawMs, state, say)
+    if not sample then
+        sample = { start = now, last = now, count = 0, longest = 0, slow = 0, draw = 0, noteGap = 0 }
+        return
+    end
+    local gap = (now - sample.last) * 1000
+    sample.last = now
+    sample.longest = math.max(sample.longest, gap)
+    if gap > 50 then sample.slow += 1 end
+    sample.noteGap = math.max(sample.noteGap, state and state.noteGap or 0)
+    sample.draw += drawMs
+    sample.count += 1
+    local elapsed = now - sample.start
+    if elapsed >= 5 then
+        say(string.format("HUD %.1f Hz, gap avg %.1f max %.1f ms, >50ms %d, draw prep %.2f ms, audio underruns %s, notes %s",
+            sample.count / elapsed, elapsed * 1000 / sample.count, sample.longest, sample.slow,
+            sample.draw / sample.count, tostring(state and state.underruns),
+            if sentNotes and state and state.smooth then string.format("%d Hz max %d ms", state.noteHz or 0, sample.noteGap) else "script"))
+        sample = nil
+    end
 end
 
 return K

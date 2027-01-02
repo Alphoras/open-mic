@@ -1,5 +1,6 @@
 -- The game's own prompt at the bottom right ("PLAY OPEN MIC"), through VISE.
 local Native = {}
+local tr = require("festival_locale")
 
 function Native.new(say: (string) -> (), call: any): any
     local N = { prompt_works = vise.gameui ~= nil and vise.gameui.prompt ~= nil, up = false, still = true }
@@ -66,7 +67,7 @@ function Native.new(say: (string) -> (), call: any): any
                 return false
             end
             again_at = clock() + 1
-            local ok, id, why = pcall(vise.gameui.prompt, "PLAY OPEN MIC")
+            local ok, id, why = pcall(vise.gameui.prompt, tr("PLAY OPEN MIC"))
             if ok and type(id) == "number" then
                 shown, was_up, N.up = id, false, true
                 if failed >= 0 then

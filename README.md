@@ -54,9 +54,13 @@ and **ViceLuau.asi**. Copy the three ASIs from the root of the Kerosene zip ther
 
 On foot in free roam, stand near a purple stage marker or on flat ground. Choose
 **Kerosene → Addons → Open Mic → Choose a song** and close Kerosene to see the song list.
-**Leave** ends a show or closes the list. **Show stages** toggles the markers. The addon menu follows
-the Windows display language (Chinese or English). The pose plugin needs a game restart after a ViceHook
-plugin reload. Check `ViceHook.log` for Open Mic and Luau messages.
+**Leave** ends a show or closes the list. **Show stages** toggles the markers. The addon menu,
+song list, settings and performance screens follow the Windows display language (Simplified Chinese
+on Chinese Windows, English elsewhere). Song and artist names use the original metadata.
+ViceLuau uses scalable system fonts with Chinese fallback and dark heart and star glyphs on selected
+rows. The microphone image appears at the stage. The map uses purple markers.
+Restart the game after a ViceHook plugin reload to reactivate the pose plugin.
+Check `ViceHook.log` for Open Mic and Luau messages.
 
 ### Build and install the addon from source
 

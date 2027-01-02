@@ -21,6 +21,7 @@ const KeroseneApiV1* api;
 void* ctx;
 bool chinese;
 bool openAfterMenu;
+bool notesBlocked;
 double elapsed;
 double lastStatus;
 double retryMarkers;
@@ -169,7 +170,8 @@ void onRequest(void*, const KeroEventV1* event)
         }
         mode = field(json, "mode");
         lastStatus = elapsed;
-        control("alive");
+        if (notesBlocked) control("notesOff");
+        send("openmic.control", chinese ? R"({"cmd":"alive","lang":"zh"})" : R"({"cmd":"alive","lang":"en"})");
         return;
     }
     if (source != session) return;
@@ -218,7 +220,13 @@ void tick(void*, double dt)
         mode.clear();
         openAfterMenu = false;
     }
-    if (openAfterMenu && !(api->get_state(ctx) & KEROSENE_STATE_MENU_OPEN)) {
+    const auto state = api->get_state(ctx);
+    const bool blocked = (state & (KEROSENE_STATE_MENU_OPEN | KEROSENE_STATE_CLEAN_MODE | KEROSENE_STATE_HIDDEN_FROM_CAPTURE)) != 0;
+    if (blocked != notesBlocked) {
+        notesBlocked = blocked;
+        control(blocked ? "notesOff" : "notesOn");
+    }
+    if (openAfterMenu && !(state & KEROSENE_STATE_MENU_OPEN)) {
         openAfterMenu = false;
         control("open");
     }
@@ -239,6 +247,9 @@ void status(void*, char* out, uint32_t size)
     else if (mode == "songs") text = tr("Song selection", "选曲中");
     else if (mode == "song") text = tr("Playing", "演出中");
     else if (mode == "loading") text = tr("Loading", "加载中");
+    else if (mode == "controls") text = tr("Settings", "设置");
+    else if (mode == "paused" || mode == "break") text = tr("Paused", "已暂停");
+    else if (mode == "bow") text = tr("Encore", "谢幕");
     else if (mode == "results") text = tr("Results", "成绩");
     if (openAfterMenu) text = tr("Close Kerosene", "请关闭扩展菜单");
     std::snprintf(out, size, "%s", text);
@@ -292,7 +303,7 @@ extern "C" KEROSENE_EXPORT int32_t kerosene_addon_init(const KeroseneApiV1* host
     chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
     markers = true;
     elapsed = lastStatus = 0;
-    openAfterMenu = scheduled = false;
+    notesBlocked = openAfterMenu = scheduled = false;
     auto page = api->menu_create(ctx, "Open Mic");
     if (!page || !api->add_info(ctx, page, tr("Status", "状态"), "ViceLuau / festival.luau", status, nullptr) ||
         !api->add_action(ctx, page, tr("Choose a song", "打开选曲"), tr("On foot in free roam, near a stage or on level ground.",

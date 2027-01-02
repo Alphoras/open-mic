@@ -1,6 +1,6 @@
 // festival.asi: the VISE plugin behind the Festival mod. It plays the song, knows exactly
-// where in it we are, and stamps button presses with song time. Everything you see (dances,
-// cameras, highway, score) is in the Luau scripts.
+// where in it we are, and stamps button presses with song time. Luau runs the show and scores it.
+// On Kerosene the scrolling notes can follow the audio independently of script ticks.
 //
 // Scripts talk to it over VISE's event bus:
 //   emit "festival:cmd" { cmd = ... }     hello | load path | play from | pause on | stop |
@@ -18,6 +18,9 @@
 #include "audio_engine.h"
 #include "input_poller.h"
 #include "radio_songs.h"
+#ifdef OPENMIC_KEROSENE
+#include "note_layer.h"
+#endif
 
 #include <atomic>
 #include <cstddef>
@@ -38,6 +41,9 @@ using festival::InputPoller;
 const vise_host_api_v1* g_host = nullptr;
 vise_handle_t g_sub{};
 AudioEngine* g_audio = nullptr;
+#ifdef OPENMIC_KEROSENE
+festival::NoteLayer g_notes;
+#endif
 InputPoller* g_input = nullptr;
 festival::RadioSongs* g_radio = nullptr;
 std::filesystem::path g_scripts;
@@ -235,6 +241,9 @@ void send_state(const char* kind, bool bands = false)
                   i.buffer_ms, i.clock_noise_ms, i.underruns, i.reopens, g_input->poll_gap_ms(), g_input->pad_kind(),
                   load_state.c_str(), g_held ? "true" : "false", g_held_pos.load(), sampled);
     std::string out = head;
+#ifdef OPENMIC_KEROSENE
+    out += g_notes.status(sampled);
+#endif
     out += "\"path\":\"" + escape(load_path) + "\",\"error\":\"" + escape(load_error) + "\",";
     if (std::array<float, 32> bars; bands && i.playing && g_audio->bars(i.position, bars)) {
         out += "\"bands\":\""; // one letter a bar, ] is nothing and ~ the most
@@ -283,6 +292,17 @@ void VISE_CALL on_cmd(void*, vise_str_view_t, vise_str_view_t payload)
     try {
         const auto m = parse_flat({payload.data, payload.len});
         const std::string cmd = word(m, "cmd");
+#ifdef OPENMIC_KEROSENE
+        if (cmd == "highway") {
+            g_notes.publish(word(m, "data"), truthy(m, "active"), [](double t, double& pos) {
+                return !g_held && g_audio->song_time_at(t, pos);
+            });
+            return;
+        }
+        if (cmd == "play" || cmd == "pause" || cmd == "stop" || cmd == "load" || cmd == "hello" || cmd == "hideNotes")
+            g_notes.clear();
+        if (cmd == "hideNotes") return;
+#endif
         if (cmd == "poll") {
             g_last_poll = festival::qpc_seconds();
             send_state("poll", truthy(m, "bands"));
@@ -450,6 +470,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     if (host && vise_handle_valid(g_sub))
         host->unsubscribe_event(host->ctx, g_sub);
     g_sub = {};
+#ifdef OPENMIC_KEROSENE
+    g_notes.shutdown();
+#endif
     if (g_loader.joinable())
         g_loader.join();
     if (g_crowd_loader.joinable())
