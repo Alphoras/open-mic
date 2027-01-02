@@ -102,7 +102,7 @@ players in `dist/`, and stops if anything is in it that does not belong there.
 | --- | --- |
 | `plugin/` | `festival.asi`: reads the song from the game's file, plays it, knows which moment you are hearing, and stamps button presses with it |
 | `scripts/` | The game side, in Luau. `festival.luau` is the mod; `lib/` has the stage, the screens and the meters |
-| `clips/` | The band's movements (`out/*.vian`) and what makes them. The body motion it starts from comes out of the game and is not here (`mocap.py` takes it from your own copy) |
+| `clips/` | The band's movements and what makes them: `out/*.vian` are ready clips, `moves/*.moves` the four-bar pieces the plugin puts a song's own clips together from. The body motion it starts from comes out of the game and is not here (`mocap.py` takes it from your own copy) |
 | `songs/` | `radio/`: a chart for each radio song and the list of where it lies in the game's file, without any music. `test_track/`: the track the timing is measured with; players do not get it |
 | `tools/` | Makes the charts, the crowd's sounds and the pictures |
 | `tests/` | Everything that can be checked without the game |

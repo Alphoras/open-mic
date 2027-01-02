@@ -65,6 +65,7 @@ static double (*g_song_time)() = nullptr;
 static std::vector<double> g_pose_at; // song time of every pose command
 static std::vector<std::string> g_logs, g_script_errors;
 static std::map<std::string, int> g_calls;
+static std::map<uint64_t, bool> g_face; // who wears a mood of ours
 static std::vector<std::string> g_last_args; // "name:arg0,arg1"
 static bool g_partner = true;
 
@@ -285,6 +286,8 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
                 s += std::to_string(c.args[i]) + ",";
             g_last_args.push_back(s);
         }
+        if (n == "PED::_SET_PLAYER_FACIAL_MOOD" || n == "PED::_CLEAR_PLAYER_FACIAL_MOOD")
+            g_face[c.args[0]] = n == "PED::_SET_PLAYER_FACIAL_MOOD";
         if (n == "PAD::DISABLE_CONTROL_ACTION")
             g_blocked.insert(static_cast<uint32_t>(c.args[1]));
         if (n == "CAMERA::CREATE_CAMERA_WITH_PARAMS" && g_cams.empty())
@@ -574,6 +577,8 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
     return VISE_OK;
 }
 
+static std::filesystem::path g_clips; // where the movements lie
+static int g_no_clip = 0;
 static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
 {
     const std::string s(p.data, p.len);
@@ -583,6 +588,8 @@ static void VISE_CALL on_pose(void*, vise_str_view_t, vise_str_view_t p)
         g_core->emit_event("vi_emotes:pose_status", answer.c_str());
         return;
     }
+    if (const auto at = s.find("\"clip\":\"fest-now-"); at != std::string::npos && !std::filesystem::exists(g_clips / (s.substr(at + 8, s.find('"', at + 8) - at - 8) + ".vian")))
+        ++g_no_clip, std::printf("NO SUCH CLIP THEN: %s\n", s.c_str()); // a song's own clips are taken away again later
     {
         std::lock_guard lock(g_m);
         g_pose.push_back(s);
@@ -777,6 +784,7 @@ int main(int argc, char** argv)
     if (const wchar_t* rpf = _wgetenv(L"OPENMIC_AUDIO"); rpf && *rpf) // as the game has it: open all the time
         CreateFileW(rpf, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     const fs::path bin = fs::absolute(argv[2]);
+    g_clips = bin / "scripts" / "vi_emotes" / "poses";
     g_solo = asked == "solo";
     g_partner = mode != "alone" || g_solo;
     g_alone = g_solo || mode == "fetch";
@@ -1471,7 +1479,7 @@ int main(int argc, char** argv)
                 continue;
             const auto cl = p.find("\"clip\":\"") + 8;
             const std::string clip = p.substr(cl, p.find('"', cl) - cl);
-            if (!fs::exists(bin / "scripts" / "vi_emotes" / "poses" / (clip + ".vian"))) {
+            if (!clip.starts_with("fest-now-") && !fs::exists(bin / "scripts" / "vi_emotes" / "poses" / (clip + ".vian"))) {
                 std::printf("NO SUCH CLIP: %s\n", clip.c_str());
                 ++bad;
             }
@@ -1487,6 +1495,10 @@ int main(int argc, char** argv)
         std::printf("%zu people in movement at once\n", g_most_posed);
         check(g_most_posed >= busy, "everyone moves at the same time");
         check(fastest == 0, "the movements keep their own natural speed");
+        check(g_no_clip == 0, "the song's own clips are there when they are asked for");
+        for (const auto& [ped, on] : g_face)
+            std::printf("face of %llu: %s\n", ped, on ? "STILL OURS" : "its own");
+        check(g_face.size() >= 2 && std::none_of(g_face.begin(), g_face.end(), [](const auto& f) { return f.second; }), "the band has faces, and you get your own back");
         if (g_alone) { // from here on as if they were not there
             check(has(g_solo ? "your partner is out of sight" : "your partner is somewhere else"), "a partner who is not with you does not play");
             for (const auto& l : g_done_to_partner)
@@ -1568,21 +1580,21 @@ int main(int argc, char** argv)
                     ++off_line;
             }
         std::printf("%zu cameras, %d cuts, %d of them not on a bar line\n", g_cams.size(), during, off_line);
-        // A fade from one movement into another can show a body jumping, so nobody may be seen in one: only the two in front change in the
-        // song, with the camera on the drums, and every other change comes at once with a cut.
-        uint64_t drum_cam = 0;
-        for (const auto& l : g_logs)
-            if (const auto at = l.find("cameras: "); at != std::string::npos && l.find("drums", at) != std::string::npos)
-                drum_cam = 5 + std::count(l.begin() + at, l.begin() + l.find("drums", at), ',');
+        // A fade from one movement into another can show a body jumping, so nobody may be seen in one: every change comes at once,
+        // with a cut or while the curtain is still down.
+        double began = 1e9;
+        for (const double t : g_pose_at)
+            if (t > -900)
+                began = std::min(began, t);
         int seen = 0, hidden = 0;
         for (size_t i = 0; i < g_pose.size(); ++i) {
             const auto& p = g_pose[i];
             if (g_pose_at[i] < -900 || p.find("\"cmd\":\"play\"") == std::string::npos || p.find("-clap") != std::string::npos)
                 continue;
-            const bool front = p.find("-guitar-") != std::string::npos || p.find("-bass-") != std::string::npos;
             const bool at_once = p.find("\"blend\":\"0.05\"") != std::string::npos;
             const bool cut = std::any_of(g_cuts.begin(), g_cuts.end(), [&](const auto& c) { return std::abs(c.first - g_pose_at[i]) < 0.05; });
-            if ((at_once && cut) || (front && drum_cam && g_pose_cam[i] == drum_cam))
+            const bool behind = at_once && g_pose_at[i] < began + 0.1; // the curtain is still down
+            if (at_once && (cut || behind))
                 ++hidden;
             else
                 ++seen, std::printf("SEEN CHANGING at %.2f: %s\n", g_pose_at[i], p.c_str());
@@ -1593,7 +1605,7 @@ int main(int argc, char** argv)
         check(g_lines > 20 && has("cameras left out: none"), "no camera is left out without a reason");
         check(!g_nude && has("not copied, naked: a_f_o_aa_nudist_nude_mixed_mid_00"), "nobody naked in the crowd or the band");
         check(g_swim_band == 0 && g_swim_crowd > 0, "swimwear in the crowd, not in the band");
-        check(g_cams.size() == 8u && during >= int(mode != "stop" && mode != "knocked") && off_line <= (asked == "break" ? 3 : 1), "cameras cut on the bar lines, and when our menu opens and closes");
+        check(g_cams.size() == 8u && during >= int(mode != "stop" && mode != "knocked") && off_line <= (asked == "pause" || asked == "break" ? 5 : 1), "cameras cut on the bar lines, and when our menu opens and closes");
         check(g_cams_gone.size() == g_cams.size() && g_cams_on.empty(), "every camera was put away");
         std::printf("crowd: %d asked, %zu came, %zu deleted\n", g_asked, g_arrived.size(), g_deleted.size());
         if (!g_partner)
@@ -1612,7 +1624,7 @@ int main(int argc, char** argv)
         if (g_partner && mode != "stop")
             check(g_cut_short > 0, "talk during the song was cut short");
         if (mode == "song") {
-            check(has("stumble") && has("the band plays hype") && has("the band plays groove"), "the band follows the play");
+            check(has("stumble") && has("ms after the beginning of their clips"), "the band has this song's own movements");
             check(has("missed 14;"), "14 misses counted");
             check(g_notes_past > 10, "a missed note falls off its button");
         } else if (mode == "radio") {

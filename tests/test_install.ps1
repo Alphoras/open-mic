@@ -12,7 +12,7 @@ function Check($ok, $what) { "$($ok ? 'PASS' : 'FAIL')  $what"; if (-not $ok) { 
 $before = & $list
 & "$root\install.ps1" -Bin $bin
 Check ((Test-Path "$bin\plugins\festival.asi") -and (Test-Path "$bin\scripts\festival\songs\test_track\song.wav")) 'install puts the files in'
-Check ((Get-ChildItem "$bin\scripts\vi_emotes\poses" -Filter 'fest-*.vian').Count -eq 38) 'the 38 movements are beside VI Emotes'' own'
+Check ((Get-ChildItem "$bin\scripts\vi_emotes\poses" -Filter 'fest-*.vian').Count -eq 30) 'the 30 movements are beside VI Emotes'' own'
 # As the test build left it: its script (in the manifest) and the measured timing
 $manifest = Get-ChildItem "$root\installed" -Filter '*build_fake_bin.json'
 Set-Content "$bin\scripts\festival_test.luau" 'old'

@@ -2,7 +2,8 @@
 
 The bodies move as captured people do: loops of 5 to 12 seconds out of the game's own files (mocap.py keeps them in
 body_loops.npz). The guitar, the kit and the keyboard are placed first, at their real sizes, and the arms are then
-solved so the hands reach and play them. No clip follows a song's tempo.
+solved so the hands reach and play them. No clip made here follows a song's tempo; make_moves.py makes what the songs' own
+clips are put together from, with the same bodies and instruments.
 Frame used here (the one the clip files use): metres, +x the performer's left, -y ahead, +z up,
 origin at the performer's root (about hip height).
 
@@ -413,18 +414,10 @@ MIX = {
     'jason-bass-groove': [('downbeat-high-5', 7.5, .9, 1, -5, 1), ('mediumbeat-low-6', 9.0, 1, 0, 6, 1), ('mediumbeat-high-5', 8.0, 1, 1, -3, 1), ('downbeat-medium-2', 6.5, .9, 0, 7, 1.1)],
     'lucia-guitar-groove': [('mediumbeat-high-6', 8.5, .95, 0, -5, 1), ('downbeat-high-1', 6.5, .92, 1, 5, 1), ('mediumbeat-medium-11', 8.5, 1, 0, -2, 1), ('upbeat-low-3', 7.0, .95, 1, 8, 1)],
     'lucia-bass-groove': [('mediumbeat-medium-5', 9.0, 1, 1, 5, .9), ('downbeat-high-6', 7.0, .9, 0, -6, 1.1), ('upbeat-medium-4', 7.0, .95, 1, 2, 1), ('mediumbeat-low-5', 8.0, 1, 0, -4, 1.4)],
-    'jason-guitar-hype': [('very_upbeat-medium-2', 8.0, 1, 0, -6, 1), ('very_upbeat-low-3', 7.0, 1, 1, 6, 1), ('upbeat-high-4', 9.0, 1, 0, 0, 1), ('very_upbeat-medium-6', 6.5, .95, 1, 9, 1)],
-    'jason-bass-hype': [('upbeat-high-5', 8.5, 1, 1, 5, 1), ('mediumbeat-high-9', 7.0, 1, 0, -6, 1), ('upbeat-medium-2', 9.5, 1, 1, 2, 1), ('very_upbeat-high-5', 6.5, .9, 0, 7, 1)],
-    'lucia-guitar-hype': [('upbeat-medium-3', 7.5, 1, 0, 6, 1), ('very_upbeat-high-2', 7.0, .88, 1, -5, 1.1), ('very_upbeat-low-6', 8.5, 1, 0, 2, 1), ('upbeat-high-3', 7.5, 1, 1, 8, 1.1)],
-    'lucia-bass-hype': [('very_upbeat-high-4', 7.5, .88, 1, -4, .9), ('mediumbeat-high-1', 6.5, .95, 0, 6, 1), ('upbeat-low-4', 9.0, 1, 1, 0, .8), ('very_upbeat-low-4', 7.0, 1, 0, -7, 1.3)],
     'male-drums-groove': [('very_upbeat-high-2', 8, .85, 0, 0, 1), ('mediumbeat-medium-3', 9, 1, 0, 0, 1), ('upbeat-high-3', 8, .9, 1, 0, 1)],
-    'male-drums-hype': [('very_upbeat-high-5', 8, .9, 0, 0, 1), ('mediumbeat-high-9', 8, 1, 1, 0, 1), ('very_upbeat-high-3', 8, .85, 0, 0, 1)],
     'female-drums-groove': [('mediumbeat-high-4', 8, 1, 1, 0, 1), ('downbeat-medium-7', 9, 1, 0, 0, 1), ('mediumbeat-high-1', 8, .9, 0, 0, 1)],
-    'female-drums-hype': [('very_upbeat-high-4', 8, .85, 0, 0, 1), ('very_upbeat-medium-2', 9, 1, 1, 0, 1), ('very_upbeat-high-2', 8, .9, 0, 0, 1)],
     'male-keys-groove': [('mediumbeat-medium-2', 9, 1, 0, 0, 1), ('mediumbeat-high-3', 8, .95, 1, 0, 1), ('mediumbeat-low-3', 8, 1, 0, 0, 1.2)],
-    'male-keys-hype': [('very_upbeat-high-3', 7, .88, 0, 0, .9), ('upbeat-high-4', 9, 1, 1, 0, 1), ('very_upbeat-medium-2', 8, 1, 0, 0, 1)],
     'female-keys-groove': [('mediumbeat-high-6', 8, .95, 1, 0, 1), ('downbeat-medium-5', 8, 1, 0, 0, 1.5), ('mediumbeat-high-4', 8, .92, 0, 0, 1)],
-    'female-keys-hype': [('very_upbeat-high-5', 8, .9, 1, 0, 1), ('upbeat-medium-3', 8, 1, 0, 0, 1), ('very_upbeat-low-3', 8, 1, 1, 0, 1)],
 }
 _loops = {}
 def loop(name):
@@ -638,11 +631,12 @@ def round_stick(sk, s):
     _cost[key] = (round(float(best[0]) * 1000, 1), 'spread at rest', [round(float(v)) for v in fan], which, thumb, note); _chord[key] = (-S @ hold, S @ unit(REST[i]), S @ pn, bends, thumb); return _chord[key]        # REST, as `arm` turns the hand by it: with this body's own `fd` the hand came out turned, and the thumb in the stick
 
 
-def drummer(sk, sex, mood, i):
-    p = Pose(sk); still = mood == 'ready'; L = loop('%s-drums-%s' % (sex, 'groove' if still else mood)); n = 4 * round(L.length / (4 * (.46 if mood == 'hype' else .54))); b = 0 if still else i / L.n * n
+def drummer(sk, sex, mood, i, on=None):
+    """`on`: for make_moves.py, (the body, which beat, of how many, the drum part)."""
+    p = Pose(sk); still = mood == 'ready'; L = on[0] if on else loop('%s-drums-%s' % (sex, 'groove' if still else mood)); n = on[2] if on else 4 * round(L.length / (4 * (.46 if mood == 'hype' else .54))); b = 0 if still else on[1] if on else i / L.n * n
     foot = sk['SKEL_L_Foot'][2, 3] - .062                                          # the floor, under the ankle bone
     hip = foot + SEAT['stool'] + .115 - sk['SKEL_Pelvis'][2, 3]
-    R, Lh, kicks = beats('groove' if still else mood, n); C, H = (np.eye(3), np.eye(3)) if still else L.sway(i, .85); up = L.q['hips'][i % L.n] - L.q['hips'].mean(0)
+    R, Lh, kicks = on[3] if on else beats('groove' if still else mood, n); C, H = (np.eye(3), np.eye(3)) if still else L.sway(i, .85); up = L.q['hips'][i % L.n] - L.q['hips'].mean(0)
     K = lambda k: np.array([KIT[k][0] - SEAT['at'][0], KIT[k][1] - SEAT['at'][1], KIT[k][2] + foot]); hands = {}
     for s, hits in (('R', R), ('L', Lh)):
         near = max([h for h in hits if h[0] <= b] or [(hits[-1][0] - n,) + hits[-1][1:]]); nx = min([h for h in hits if h[0] > b] or [(hits[0][0] + n,) + hits[0][1:]])
@@ -669,10 +663,11 @@ def drummer(sk, sex, mood, i):
 KEYS = dict(z=.934, ahead=.47)      # the top of the keys over the floor, and how far ahead of the player the board's middle is
 
 
-def keys(sk, sex, mood, i):
-    p = Pose(sk); still = mood == 'ready'; L = loop('%s-keys-%s' % (sex, 'groove' if still else mood)); i = 0 if still else i; T = L.length; t = i / FPS; L.stand(p, i, lean=10, much=.45)
+def keys(sk, sex, mood, i, on=None):
+    """`on`: for make_moves.py, (the body, the second, of how many, how many beats)."""
+    p = Pose(sk); still = mood == 'ready'; L = on[0] if on else loop('%s-keys-%s' % (sex, 'groove' if still else mood)); i = 0 if still else i; T = on[2] if on else L.length; t = on[1] if on else i / FPS; L.stand(p, i, lean=10, much=.45)
     w, _ = ramp(t, [(0, .9), (T * .28, .1), (T * .45, .9), (T * .80, .15)], T, .5); face_to(p, 0, 30, .9 if still else float(w))
-    foot = sk['SKEL_L_Foot'][2, 3] - .062; top = foot + KEYS['z']; p.floor = foot; n = 4 * round(T / (4 * (.50 if mood == 'hype' else .58))); beat = T / n
+    foot = sk['SKEL_L_Foot'][2, 3] - .062; top = foot + KEYS['z']; p.floor = foot; n = on[3] if on else 4 * round(T / (4 * (.50 if mood == 'hype' else .58))); beat = T / n
     where = {'L': [.24, .18, .27, .21], 'R': [.16, .22, .13, .26, .19, .24, .15, .21]}; every = {'L': 2, 'R': 1}
     for s, k in (('L', 1), ('R', -1)):
         step = every[s] * beat; m = int(round(T / step)); x, go = ramp(t, [(j * step, where[s][j % len(where[s])]) for j in range(m)], T, .24); x = float(x); u = (t % step) / step; j = int(t / step)
@@ -690,9 +685,9 @@ def keys(sk, sex, mood, i):
     return p
 
 
-def clapper(sk, sex, i):
-    """Someone in the crowd, clapping over their head about once a second."""
-    L = loop(sex + '-clap'); p = Pose(sk); L.stand(p, i, lean=3); n = round(L.length / 1.06); u = i / L.n * n; gap = .035 + .15 * sm((1 - np.cos(2 * np.pi * u)) / 2); face_to(p, 0, -6, .45); C = p.R[IX['Spine6']]
+def clapper(sk, sex, i, on=None):
+    """Someone in the crowd, clapping over their head about once a second; in make_moves.py (`on`: the body, the beat) on every other beat."""
+    L = on[0] if on else loop(sex + '-clap'); p = Pose(sk); L.stand(p, i, lean=3); n = round(L.length / 1.06); u = (on[1] - 1) / 2 if on else i / L.n * n; gap = .035 + .15 * sm((1 - np.cos(2 * np.pi * u)) / 2); face_to(p, 0, -6, .45); C = p.R[IX['Spine6']]
     top = p.P['Spine6'] + C @ np.array([0, -.24, .40 + .035 * np.cos(2 * np.pi * u)])
     for s, k in (('L', 1), ('R', -1)): p.arm(s, top + C @ np.array([k * gap, 0, 0]), C @ unit((-k * .12, -.35, 1)), C @ np.array([-k, 0, 0]), C @ np.array([k * .9, 0, -1.])); p.fingers(s, .10, thumb=(8, -10), spread=3)
     return p
@@ -702,10 +697,10 @@ CLIPS, LONG = {}, {}
 def add(name, body, fn): CLIPS[name] = fn; LONG[name] = body
 for who in ('jason', 'lucia'):
     for inst in ('guitar', 'bass'):
-        for mood in ('groove', 'hype', 'miss', 'win', 'lose', 'ready'):
+        for mood in ('groove', 'miss', 'win', 'lose', 'ready'):
             add('fest-%s-%s-%s' % (who, inst, mood), {'miss': 'miss', 'ready': None, 'lose': 'lose', 'win': who + '-win'}.get(mood, '%s-%s-%s' % (who, inst, mood)), lambda i, w=who, n=inst, m=mood: player(SK[SEX[w]], w, n, m, i))
 for sex in ('male', 'female'):
-    for mood in ('groove', 'hype', 'ready'):
+    for mood in ('groove', 'ready'):
         for what, fn in (('drums', drummer), ('keys', keys)): add('fest-%s-%s-%s' % (sex, what, mood), None if mood == 'ready' else '%s-%s-%s' % (sex, what, mood), lambda i, s=sex, m=mood, f=fn: f(SK[s], s, m, i))
     add('fest-%s-clap' % sex, sex + '-clap', lambda i, s=sex: clapper(SK[s], s, i))
 STILL = 30      # pictures in a clip that only holds a pose, for putting the instruments into the hands

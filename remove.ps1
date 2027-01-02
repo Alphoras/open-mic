@@ -19,9 +19,10 @@ foreach ($d in 'festival.json', 'festival_test.json', 'festival_radio.txt') { # 
     $data = Join-Path $Bin "scripts\.data\$d"
     if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data }
 }
+Get-ChildItem -LiteralPath (Join-Path $Bin 'scripts\vi_emotes\poses') -Filter 'fest-now-*.vian' -ErrorAction SilentlyContinue | Remove-Item # made by our plugin for the last songs
 $songs = Join-Path $Bin 'scripts\festival\songs'
 $folders = @(if (Test-Path -LiteralPath $songs) { Get-ChildItem -LiteralPath $songs -Directory | ForEach-Object { "scripts\festival\songs\$($_.Name)" } })
-foreach ($d in $folders + 'scripts\festival\songs' + 'scripts\festival\ui' + 'scripts\festival\fonts' + 'scripts\festival\crowd' + 'scripts\festival\licences' + 'scripts\festival' + 'scripts\vi_emotes\poses' + 'scripts\vi_emotes') { # only empty ones go
+foreach ($d in $folders + 'scripts\festival\songs' + 'scripts\festival\ui' + 'scripts\festival\fonts' + 'scripts\festival\crowd' + 'scripts\festival\moves' + 'scripts\festival\licences' + 'scripts\festival' + 'scripts\vi_emotes\poses' + 'scripts\vi_emotes') { # only empty ones go
     $p = Join-Path $Bin $d
     if ((Test-Path -LiteralPath $p) -and -not (Get-ChildItem -LiteralPath $p -Force)) { Remove-Item -LiteralPath $p }
 }

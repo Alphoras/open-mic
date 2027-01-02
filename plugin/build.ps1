@@ -15,6 +15,7 @@ $lines = @(
     "cl $flags /LD /I`"$PSScriptRoot\include`" `"$PSScriptRoot\src\festival.cpp`" /Fe:festival.asi /link /IMPLIB:festival.lib $libs || exit /b 1"
     "cl $flags /I`"$PSScriptRoot\include`" `"$root\tests\engine_test.cpp`" /Fe:engine_test.exe /link $libs || exit /b 1"
     "cl $flags /I`"$PSScriptRoot\include`" `"$root\tests\radio_test.cpp`" /Fe:radio_test.exe /link $libs || exit /b 1"
+    "cl $flags /I`"$PSScriptRoot\include`" `"$root\tests\moves_test.cpp`" /Fe:moves_test.exe /link $libs || exit /b 1"
 )
 $cmd = Join-Path $out 'build.cmd'
 Set-Content -Path $cmd -Value $lines -Encoding ascii
