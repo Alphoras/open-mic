@@ -1,6 +1,6 @@
-# Makes the zip for other people: pwsh tools\make_release.ps1 [-Version 1.1.1]. It lands in dist\.
+# Makes the zip for other people: pwsh tools\make_release.ps1 [-Version 1.2.0]. It lands in dist\.
 # Inside are "plugins" and "scripts" to copy beside vise_core.dll, and a README. Nothing is installed.
-param([string]$Version = '1.1.1')
+param([string]$Version = '1.2.0')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $Release = $true

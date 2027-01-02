@@ -33,7 +33,7 @@ Check (-not (Test-Path "$bin\scripts\lib\festival_debug.luau")) 'the version for
 $sound = Get-ChildItem $bin -Recurse -File | Where-Object { $_.Extension -in '.m4a', '.wav', '.mp3', '.ogg', '.opus', '.awc', '.flac' } | ForEach-Object { $_.FullName.Substring($bin.Length + 1) } | Sort-Object
 Check (($sound -join '|') -eq 'scripts\festival\crowd\cheer1.m4a|scripts\festival\crowd\cheer2.m4a|scripts\festival\crowd\cheer3.m4a|scripts\festival\crowd\loop.m4a') "no game music in it: only the crowd makes sound"
 $big = Get-ChildItem $bin -Recurse -File | Where-Object Length -gt 2MB | ForEach-Object Name
-Check (@($big | Where-Object { $_ -notin 'loop.m4a', 'song.wav', 'vi-emotes-pose.asi' }).Count -eq 0) "nothing big that we do not know ($($big -join ', '))"
+Check (@($big | Where-Object { $_ -notin 'loop.m4a', 'song.wav', 'vi-emotes-pose.asi', 'jason-bass.moves', 'jason-guitar.moves', 'lucia-bass.moves', 'lucia-guitar.moves', 'songs.drums' }).Count -eq 0) "nothing big that we do not know ($($big -join ', '))"
 Check ((Get-ChildItem "$bin\scripts\lib" -Filter 'festival_radio_*.luau').Count -eq 523 -and (Test-Path "$bin\scripts\festival\radio_places.txt")) 'the charts and the places of all 523 songs are in it'
 & "$root\remove.ps1" -Bin $bin | Out-Null
 $bare = & $list

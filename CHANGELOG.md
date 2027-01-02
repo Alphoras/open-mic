@@ -1,5 +1,17 @@
 # Changes
 
+## 1.2.0
+
+- The band plays along with each song: the guitarist strums your song's notes, the drummer plays the drums found in the song, and the keyboard and bass players move to its beat
+- The band moves less evenly: they look at their hands, at each other and at the crowd, shift their weight and change their faces
+- The drummer rests the sticks in the lap when a song starts without drums
+- New light effects on the note road for hits, held notes and overdrive
+- Sparks come out of two machines on the stage at the start of an overdrive and at a good end. There is no confetti any more
+- After a show, your stars are only taken away until you shoot, fight or get into a vehicle
+- Fixed: the weapon you held before a show is back in your hand after it
+- Fixed: the mod no longer switches the music of a place off and on
+- Fixed: the keyboard and the drums stood a little off the players' hands, and moved further with every song on the same stage
+
 ## 1.1.1
 
 - Fixed: with VI Emotes older than 2.0, the band stood still during a song. Open Mic now tells you to update VI Emotes instead of starting

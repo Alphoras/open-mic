@@ -31,7 +31,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.1.1";
+constexpr const char* kVersion = "1.2.0";
 
 using festival::AudioEngine;
 using festival::InputPoller;

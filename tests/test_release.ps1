@@ -1,5 +1,5 @@
 # Unpacks the zip for other people into a stand-in build without VI Emotes and looks at what is there.
-param([string]$Version = '1.1.1')
+param([string]$Version = '1.2.0')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $zip = "$root\dist\Open-Mic-$Version.zip"; $to = "$root\build\unzipped"
