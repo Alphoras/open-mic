@@ -99,9 +99,11 @@ struct Way {
     double rise;     // how much higher the hand is than the tip
     double tilt;     // the palms look towards each other by so many degrees
     double elbow;    // the elbow, outwards from where it hangs: one place for each drum, so that it never jumps
+    double left, back; // how much the metal or the skin rises there for every metre to the left and to the back: no hit is exactly on the spot
 };
-inline constexpr Way kWays[2][kSpots] = {{{.355, -.800, .696, -.10, -.002, -10, -30}, {}, {}, {.626, -.685, .746, -.52, -.002, 27, -52}, {.505, -.755, 1.038, -.04, -.030, 32, -50}},
-                                         {{.255, -.688, .661, -1.07, .038, 28, 33}, {-.359, -.778, .626, .03, .040, 27, -21}, {-.484, -.775, .903, .12, -.030, 26, -43}, {}, {}}};
+inline constexpr Way kWays[2][kSpots] = {{{.355, -.800, .6966, -.10, -.002, -10, -30, .123, -.218}, {}, {}, {.565, -.653, .7433, -.34, -.017, 22, -45, .128, .091}, {.505, -.755, 1.041, -.04, -.030, 32, -50, .212, -.483}},
+                                         {{.255, -.688, .6599, -1.07, .038, 28, 33, .124, -.219}, {-.359, -.778, .6262, .03, .040, 27, -21, -.091, -.085}, {-.484, -.775, .9054, .12, -.030, 26, -43, -.510, -.221}, {}, {}}};
+inline constexpr double kTip = .005; // the middle of the tip over what it hits
 inline constexpr double kStick = .29;
 
 inline Quat axes(const Vec& a, const Vec& b, const Vec& c) // a turn from its three columns
@@ -179,7 +181,7 @@ inline double into(double d, double rise, double fall) { return d > -3 * rise &&
 
 struct Stroke3 { // one hand just now
     Vec on;
-    double up = 0, lead = 0, lie = 0, rise = 0, tilt = 0, swing = 0, elbow = 0, shoulder = 0, down = 0, back = 0, inward = 0;
+    double up = 0, lead = 0, lie = 0, rise = 0, tilt = 0, swing = 0, elbow = 0, shoulder = 0, down = 0, back = 0, inward = 0, idle = 0;
 };
 inline Stroke3 stroke_at(const std::vector<Hit>& H, int hand, double t)
 {
@@ -191,8 +193,11 @@ inline Stroke3 stroke_at(const std::vector<Hit>& H, int hand, double t)
     const auto high = [&](double ahead) { return u + ahead < gap ? stick_height(u + ahead, gap, z.high, a.high) : stick_height(u + ahead - gap, std::max(then, .02), then_high, z.high); };
     const double fall = std::min(.10, .2 * gap), start = gap > .75 ? std::max(.05, gap - fall - .60) : .05 * gap, w = smooth((u - start) / std::max(gap - fall - start, .03));
     const Way &p = kWays[hand][a.at], &q = kWays[hand][z.at];
+    // Nothing to hit for a while: down into the lap, and up again in time
+    if (gap > 4)
+        o.idle = smooth((u - 1.1) / 1.2) * (1 - smooth((t - z.t + 1.7) / 1.1));
     const auto blend = [w](double v, double to) { return v * (1 - w) + to * w; };
-    o.on = {blend(p.x + a.x, q.x + z.x), blend(p.y + a.y, q.y + z.y), blend(p.z, q.z)};
+    o.on = {blend(p.x + a.x, q.x + z.x), blend(p.y + a.y, q.y + z.y), blend(p.z + p.left * a.x + p.back * a.y, q.z + q.left * z.x + q.back * z.y)};
     if (a.at != z.at)
         o.on.z += .10 * std::sin(kPi * w); // over the rims on its way
     o.up = high(0), o.lead = high(.03);
@@ -205,9 +210,14 @@ inline Stroke3 stroke_at(const std::vector<Hit>& H, int hand, double t)
 }
 
 // The pieces have a fixed drum part in them: what it did to the chest and the head is taken out, so that only the sway is left.
-inline void only_sway(Body& b, double beat, bool calm)
+inline void only_sway(Body& b, double beat, bool calm, int samples)
 {
-    const double in = beat - 16 * std::floor(beat / 16), crash = smooth(std::max(0.0, 1 - (calm ? 16 - in : std::min(in, 16 - in)) / 1.2));
+    // Worked out where the samples are, and a straight line between: a calm piece turns towards the crash of whatever comes next, and lets go from one sample to the next
+    const auto crash_at = [&](double at) {
+        const double in = at - 16 * std::floor(at / 16);
+        return smooth(std::max(0.0, 1 - (calm ? 16 - in : std::min(in, 16 - in)) / 1.2));
+    };
+    const double i = std::floor(beat * samples + 1e-9), f = std::clamp(beat * samples - i, 0.0, 1.0), crash = crash_at(i / samples) * (1 - f) + crash_at((i + 1) / samples) * f;
     b.turn[Spine6] = about(kUp, 9 * crash) * b.turn[Spine6] * about(kLeft, -(11 + 7 * crash));
     b.turn[Head] = about(kUp, 20 * crash) * b.turn[Head] * about(kLeft, -12);
 }
@@ -263,12 +273,16 @@ inline void drum(Body& body, const Drums& d, const Sitting& who, double t, doubl
         const double k = s == 0 ? 1 : -1;
         const int hand = s == 0 ? LClavicle + 3 : RClavicle + 3;
         const Stroke3& o = S[s];
-        const Vec flat = Vec{o.lie, 1, 0}.unit(), tip = o.on + kUp * (who.floor + .007 + o.up) + flat * o.back - kLeft * (k * o.inward);
+        const Vec flat = Vec{o.lie, 1, 0}.unit(), tip = o.on + kUp * (who.floor + kTip + o.up) + flat * o.back - kLeft * (k * o.inward);
         const double rise = std::clamp(o.on.z + who.floor + o.rise + o.lead * (.40 + .4 * std::min(o.lead, .35)) - tip.z, -.22, .22);
-        const Vec fist = tip + flat * std::sqrt(kStick * kStick - rise * rise) + kUp * rise, along = (tip - fist).unit(), side = along.cross(kUp).unit();
-        const Quat stick = (about(along, k * o.tilt) * axes(side * -1, along * -1, side.cross(along))).unit(), held = (stick * who.grip[s]).unit();
+        const Vec plays = tip + flat * std::sqrt(kStick * kStick - rise * rise) + kUp * rise, points = (tip - plays).unit();
+        // In the lap: the fist on the thigh, the stick across it; sometimes it taps along
+        const double taps = std::max(0.0, std::sin(beat * .19 + s * 2.1)) * std::pow((1 + std::cos(2 * kPi * (beat / (s == 0 ? 2 : 1) - .5 * (s == 0)))) / 2, 3);
+        const Vec lap{s == 0 ? .185 : -.125, -.300, who.floor + .665}, lies = Vec{-.50 * k, -.86, -.03 + .10 * taps}.unit();
+        const Vec fist = plays * (1 - o.idle) + lap * o.idle + Vec{0, .05, .07} * std::sin(kPi * o.idle), along = (points * (1 - o.idle) + lies * o.idle).unit(), side = along.cross(kUp).unit();
+        const Quat stick = (about(along, k * (o.tilt * (1 - o.idle) + 12 * o.idle)) * axes(side * -1, along * -1, side.cross(along))).unit(), held = (stick * who.grip[s]).unit();
         const Vec wrist = fist + turned(stick, who.wrist[s]);
-        arm_to(turn, s, chest, top, who, {3 + 15 * o.shoulder - 7 * o.down, 3 - 7 * o.shoulder + 11 * o.down}, wrist, held, o.swing + 12 * o.elbow - 6 * o.down);
+        arm_to(turn, s, chest, top, who, {3 + 15 * o.shoulder - 7 * o.down, 3 - 7 * o.shoulder + 11 * o.down}, wrist, held, o.swing * (1 - o.idle) + 12 * o.elbow - 6 * o.down);
         for (int b = hand + 1; b < hand + 20; ++b) // the fingers stay round the stick
             turn[b] = (held * back_of(was[hand]) * was[b]).unit();
     }

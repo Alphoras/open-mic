@@ -152,6 +152,7 @@ function Stage.new(ctx: any)
         asked = {} :: { any }, -- on their way
         here = {} :: { string }, -- every prop that came
         named = {} :: { [string]: string }, -- by key
+        homes = {} :: { [string]: any }, -- where the keyboard and the drums were put up
         lost = {} :: { string },
         open = false, -- props that come now are wanted
         pinned = 0,
@@ -691,12 +692,93 @@ function Stage.new(ctx: any)
                 local size = length(off)
                 say(string.format("%s: the hands are %+.1f cm right, %+.1f ahead, %+.1f up from where they were meant (%d looks)", q.key, off[1] * 100, off[2] * 100, off[3] * 100, q.n))
                 local f = S.frame(obj)
+                if f and not (S.homes[q.prop] and S.homes[q.prop].obj == obj) then
+                    S.homes[q.prop] = { obj = obj, o = f.o } -- where it was put up: every song moves it from there, not from where the song before left it
+                end
                 if f and size < 0.35 then
+                    local o = S.homes[q.prop].o
                     local lift = math.clamp(off[3], -0.12, 0.12)
                     local r, a = math.clamp(off[1], -0.12, 0.12), math.clamp(off[2], -0.15, 0.15)
                     call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", obj, false)
-                    call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", obj, f.o[1] + p.fy * r + p.fx * a, f.o[2] - p.fx * r + p.fy * a, floor + lift, false, false, false, 0.0)
+                    call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", obj, o[1] + p.fy * r + p.fx * a, o[2] - p.fx * r + p.fy * a, floor + lift, false, false, false, 0.0)
                     call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", obj, true)
+                end
+            end
+        end
+    end
+
+    -- The same again while the band plays: how the hands lie in "ready" is not how they play. The plugin says where the hands
+    -- of this song's movement should be on average between two moments; what is missing on this body is added. `meant`: "female-keys:right/ahead/up,..."
+    local watched: { any } = {}
+    S.WATCH_FROM = 0.1 -- seconds into the clips; moves.h counts the same pictures
+    function S.watch(list: { any }, meant: string, from: number, to: number)
+        table.clear(watched)
+        for _, q in ipairs(list) do
+            local r, a, u = string.match(meant, string.gsub(q.key, "%-", "%%-") .. ":(%-?[%d%.]+)/(%-?[%d%.]+)/(%-?[%d%.]+)")
+            local obj = S.named[q.prop]
+            local home = S.homes[q.prop]
+            local board = q.prop == "board"
+            if r and obj and home and home.obj == obj then
+                local bones = {}
+                for _, name in ipairs(if not board then { "SKEL_L_Hand", "SKEL_R_Hand" } else { "SKEL_L_Finger13", "SKEL_L_Finger23", "SKEL_L_Finger33", "SKEL_L_Finger43", "SKEL_R_Finger13", "SKEL_R_Finger23", "SKEL_R_Finger33", "SKEL_R_Finger43" }) do
+                    table.insert(bones, S.bone(q.h, name))
+                end
+                if #bones == (if board then 8 else 2) then
+                    table.insert(watched, { h = q.h, key = q.key, obj = obj, home = home.o, mark = q.mark, bones = bones, meant = { tonumber(r), tonumber(a), tonumber(u) }, sum = { 0, 0, 0 }, n = 0, from = from, to = to })
+                    for i, side in ipairs(if board then {} else { "left", "right" }) do -- each stick while it plays: only for the log
+                        local hr, ha, hu, at = string.match(meant, string.gsub(q.key, "%-", "%%-") .. "%-" .. side .. ":(%-?[%d%.]+)/(%-?[%d%.]+)/(%-?[%d%.]+)@([%d%.]+)")
+                        if hr then
+                            local start = from - S.WATCH_FROM + tonumber(at)
+                            table.insert(watched, { h = q.h, key = q.key .. " " .. side, obj = obj, mark = q.mark, bones = { bones[i] }, meant = { tonumber(hr), tonumber(ha), tonumber(hu) }, sum = { 0, 0, 0 }, n = 0, from = start, to = start + 1.5, only_look = true })
+                        end
+                    end
+                end
+            end
+        end
+    end
+    function S.watch_tick(now: number) -- seconds into the song, as the bodies are seen
+        for i = #watched, 1, -1 do
+            local q = watched[i]
+            if not ctx.exists(q.obj) or not ctx.exists(q.h) then
+                table.remove(watched, i)
+            elseif now >= q.from and now < q.to then
+                local at, n = { 0, 0, 0 }, 0
+                for _, b in ipairs(q.bones) do
+                    local ok, x, y, z = call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", q.h, b)
+                    if ok and type(x) == "number" and x * x + y * y > 1 then
+                        at, n = add(at, { x, y, z }, 1), n + 1
+                    end
+                end
+                if n == #q.bones then
+                    q.sum, q.n = add(q.sum, at, 1 / n), q.n + 1
+                end
+            elseif now >= q.to and not q.go then
+                local p, f = S.spot, S.frame(q.obj)
+                if q.n < 6 or not f then
+                    say(q.key .. ": the hands were not seen while playing")
+                    table.remove(watched, i)
+                    continue
+                end
+                local mx, my = S.at(q.mark[1], q.mark[2])
+                local floor = if p.deck then p.top else S.floor(q.mark[1], q.mark[2])
+                local dx, dy = q.sum[1] / q.n - mx, q.sum[2] / q.n - my
+                local off = { dx * p.fy - dy * p.fx - q.meant[1], dx * p.fx + dy * p.fy - q.meant[2], q.sum[3] / q.n - floor - q.meant[3] }
+                say(string.format("%s, playing: the hands are %+.1f cm right, %+.1f ahead, %+.1f up from where they were meant (%d looks)", q.key, off[1] * 100, off[2] * 100, off[3] * 100, q.n))
+                if q.only_look or length(off) > 0.35 then
+                    table.remove(watched, i)
+                    continue
+                end
+                local r, a = math.clamp(off[1], -0.12, 0.12), math.clamp(off[2], -0.15, 0.15)
+                q.was, q.go = f.o, { q.home[1] + p.fy * r + p.fx * a, q.home[2] - p.fx * r + p.fy * a, floor + math.clamp(off[3], -0.12, 0.12) }
+                say(string.format("%s: moves %.1f cm", q.key, length(sub(q.go, q.was)) * 100))
+            elseif q.go then
+                local w = math.clamp((now - q.to) / 0.35, 0, 1)
+                w = w * w * (3 - 2 * w)
+                call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", q.obj, false)
+                call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", q.obj, q.was[1] + (q.go[1] - q.was[1]) * w, q.was[2] + (q.go[2] - q.was[2]) * w, q.was[3] + (q.go[3] - q.was[3]) * w, false, false, false, 0.0)
+                call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", q.obj, true)
+                if w >= 1 then
+                    table.remove(watched, i)
                 end
             end
         end
@@ -906,7 +988,7 @@ function Stage.new(ctx: any)
         for _, h in ipairs(S.here) do
             delete(h)
         end
-        S.here, S.named, S.placed = {}, {}, {}
+        S.here, S.named, S.placed, S.homes = {}, {}, {}, {}
         show_all()
     end
     -- When the script goes away: also those that are still on their way, if they are there already

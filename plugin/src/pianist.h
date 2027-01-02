@@ -180,7 +180,7 @@ inline Touch touch_at(const std::vector<Press>& P, double t)
     const double free = z.t - a.until;
     if (t > a.until && t < z.t && free > .06) { // up and down again: higher for a hard one and a long way
         const double high = std::min(.010 + .045 * std::min(free, .5) * 2 * (.4 + z.strong) * .8 + .12 * travel, .045) * smooth(free / .22), u = (t - a.until) / free, top = free > .9 ? 1 - .5 / free : .55;
-        o.lift = high * (u < top ? smooth(u / top) * (free > .9 ? .35 + .65 * smooth((u - top + .35 / free) / (.35 / free)) : 1) : 1 - std::pow((u - top) / (1 - top), 2));
+        o.lift = high * (u < top ? smooth(u / top) * (free > .9 ? .12 + .88 * smooth((u - top + .35 / free) / (.35 / free)) : 1) : 1 - std::pow((u - top) / (1 - top), 2));
     }
     for (auto p = next - std::min<ptrdiff_t>(3, next - P.begin()); p != P.end() && p->t < t + .35; ++p)
         o.push += into(t - p->t, .035, .13) * p->strong;
@@ -198,12 +198,13 @@ inline Touch touch_at(const std::vector<Press>& P, double t)
             high = std::max(high, d < -.03 && d > -.24 ? std::pow(std::sin(kPi * (d + .24) / .21), 2) * (.5 + .7 * p->strong) : 0);
             o.lean += (f - 2) * down * .5;
         }
-        const double rest = .007 + .004 * std::sin(t * (1.1 + .23 * f) + f * 1.9) + (f == 4 ? .003 : 0);
+        const double rest = .0025 + .0025 * std::sin(t * (1.1 + .23 * f) + f * 1.9) + (f == 4 ? .002 : 0);
         o.over[f] = (rest + .013 * high) * (1 - down);
     }
     return o;
 }
 
+inline constexpr double kWristBends = 22; // degrees sideways a wrist gets near to, and never beyond
 inline void play_keys(Body& body, const Score& score, const Sitting& who, const Fingers& hands, double t, double beat)
 {
     auto& turn = body.turn;
@@ -231,22 +232,35 @@ inline void play_keys(Body& body, const Score& score, const Sitting& who, const 
         const auto mirrored = [k](const Vec& v) { return Vec{k * v.x, v.y, v.z}; };
         const Vec curl = Vec{.19 * k, .94, -.285}.unit() * k, palm = Vec{-.99 * k, .058, -.13}.unit(), rest = Vec{.099 * k, -.384, -.918}.unit();
         // The hand slopes down to the keys from a high wrist; it turns outwards the nearer it is to the middle
-        const double slope = (-15 - 14 * high + 5 * o.push) * kPi / 180, out = (4 - 60 * (k * o.x - .15)) * kPi / 180;
-        const Vec way{k * std::sin(out) * std::cos(slope), -std::cos(out) * std::cos(slope), std::sin(slope)}, down = (kUp * -1 - way * (kUp * -1).dot(way)).unit();
-        const Vec looks = turned(about(way, -k * (15 - 2.2 * o.lean)), down);
-        const Quat held = (frame(way, looks) * back_of(frame(rest, palm))).unit();
+        const double slope = (-15 - 14 * high + 5 * o.push) * kPi / 180;
+        const double likes = (4 - 60 * (k * o.x - .15)) * kPi / 180;
+        double out = likes;
+        Vec way, mid, wrist;
+        Quat held;
+        const double skin = .007, keys = floor + kKeysTop + skin;
         const auto tip_of = [&](int f, double a, double b, double aside) { // in the hand's own axes
             const Vec(&v)[5] = hands.finger[f];
             const Quat fan = about(palm, aside);
             return mirrored(v[0]) + mirrored(v[1]) + turned(about(curl, a) * fan, mirrored(v[2])) + turned(about(curl, a + b) * fan, mirrored(v[3])) + turned(about(curl, a + 1.7 * b) * fan, mirrored(v[4]));
         };
         const auto second = [](double a) { return std::clamp(8 + .45 * (a - 18), -4.0, 40.0); };
-        Vec mid{};
-        for (int f = 0; f < 4; ++f)
-            mid = mid + turned(held, tip_of(f, 18, second(18), 0)) * .25;
-        const double skin = .007, keys = floor + kKeysTop + skin;
-        const Vec wrist = Vec{o.x, kKeysFront - o.in, keys + .004 + o.lift - .006 * std::min(o.push, 1.0)} - mid;
-        arm_to(turn, s, chest, top, who, {2 + 9 * high - 3 * o.push, 3 + 3 * o.push}, wrist, held, 0);
+        // Near the middle the forearms come in from both sides: then the hand goes along with its forearm, or the wrist would have a kink in it
+        for (int again = 0; again < 3; ++again) {
+            if (again) {
+                const Vec fore = turned(turn[hand - 1], Vec{.285 * k, -.437, -.853}.unit());
+                const double in = std::atan2(-k * fore.x, -fore.y), bent = std::max(in + likes, 0.0) / (kWristBends * kPi / 180);
+                out = (in + likes) / std::cbrt(1 + bent * bent * bent) - in;
+            }
+            way = Vec{k * std::sin(out) * std::cos(slope), -std::cos(out) * std::cos(slope), std::sin(slope)};
+            const Vec down = (kUp * -1 - way * (kUp * -1).dot(way)).unit();
+            const Vec looks = turned(about(way, -k * (15 - 2.2 * o.lean)), down);
+            held = (frame(way, looks) * back_of(frame(rest, palm))).unit();
+            mid = Vec{};
+            for (int f = 0; f < 4; ++f)
+                mid = mid + turned(held, tip_of(f, 18, second(18), 0)) * .25;
+            wrist = Vec{o.x, kKeysFront - o.in, keys + .004 + o.lift - .006 * std::min(o.push, 1.0)} - mid;
+            arm_to(turn, s, chest, top, who, {2 + 9 * high - 3 * o.push, 3 + 3 * o.push}, wrist, held, 0);
+        }
         for (int f = 0; f < 4; ++f) {
             const double want = keys + o.lift * .8 + o.over[f + 1], across = o.x + k * (f - 1) * kKey * o.wide;
             // Sideways first, then down: both by halving or by the slope

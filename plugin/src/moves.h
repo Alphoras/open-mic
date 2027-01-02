@@ -348,14 +348,14 @@ struct Body {
     std::array<float, 3> root{};
     std::array<Quat, kBones> turn{};
 };
-struct Bones { // from clips/skeleton.json, at rest
+struct Bones { // lengths from clips/skeleton.json; arms and legs point as in the rest that clips turn them from (REST in clips/make_clips.py), the arms 25 degrees lower
     std::array<Vec, 6> spine;          // Spine0 to 1, ... 5 to 6
     std::array<Vec, 4> left, right;    // Spine6 to the collarbone, to the shoulder, to the elbow, to the wrist
     std::array<Vec, 2> left_leg, right_leg; // hip to the knee, to the ankle
     Vec across, out, neck;                  // the guitar against the hips: down across the strings, away from them, along the neck
 };
-inline const Bones kHim{{{{0.0000, -0.0048, 0.0592}, {0.0000, 0.0097, 0.0615}, {0.0000, 0.0168, 0.0656}, {0.0000, 0.0233, 0.0771}, {0.0000, 0.0059, 0.0990}, {0.0000, -0.0376, 0.1045}}}, {{{0.0235, -0.0323, -0.0664}, {0.1626, 0.0331, -0.0080}, {0.2243, -0.0309, -0.1961}, {0.1526, -0.1458, -0.1497}}}, {{{-0.0235, -0.0323, -0.0664}, {-0.1626, 0.0331, -0.0080}, {-0.2243, -0.0309, -0.1961}, {-0.1526, -0.1458, -0.1497}}}, {{{0.0347, 0.0148, -0.4446}, {0.0309, 0.0562, -0.4198}}}, {{{-0.0347, 0.0148, -0.4446}, {-0.0309, 0.0562, -0.4198}}}, {0.365, 0.168, -0.916}, {0.217, -0.972, -0.092}, {0.905, 0.166, 0.391}};
-inline const Bones kHer{{{{0.0000, -0.0083, 0.0553}, {0.0000, 0.0029, 0.0588}, {0.0000, 0.0129, 0.0613}, {0.0000, 0.0233, 0.0722}, {0.0000, 0.0136, 0.0931}, {0.0000, -0.0168, 0.0985}}}, {{{0.0274, -0.0390, -0.0367}, {0.1298, 0.0265, -0.0064}, {0.2036, -0.0281, -0.1780}, {0.1553, -0.1483, -0.1523}}}, {{{-0.0274, -0.0390, -0.0367}, {-0.1298, 0.0265, -0.0064}, {-0.2036, -0.0281, -0.1780}, {-0.1553, -0.1483, -0.1523}}}, {{{0.0296, 0.0134, -0.4165}, {0.0273, 0.0544, -0.4102}}}, {{{-0.0296, 0.0134, -0.4165}, {-0.0273, 0.0544, -0.4102}}}, {0.289, 0.245, -0.925}, {0.283, -0.945, -0.162}, {0.915, 0.215, 0.342}};
+inline const Bones kHim{{{{0.0000, -0.0048, 0.0592}, {0.0000, 0.0097, 0.0615}, {0.0000, 0.0168, 0.0656}, {0.0000, 0.0233, 0.0771}, {0.0000, 0.0059, 0.0990}, {0.0000, -0.0376, 0.1045}}}, {{{0.0235, -0.0323, -0.0664}, {0.1655, 0.0083, -0.0111}, {0.1085, 0.0123, -0.2789}, {0.0738, -0.1131, -0.2208}}}, {{{-0.0235, -0.0323, -0.0664}, {-0.1655, 0.0083, -0.0111}, {-0.1085, 0.0123, -0.2789}, {-0.0738, -0.1131, -0.2208}}}, {{{0.0509, 0.0022, -0.4433}, {0.0306, 0.0340, -0.4222}}}, {{{-0.0509, 0.0022, -0.4433}, {-0.0306, 0.0340, -0.4222}}}, {0.365, 0.168, -0.916}, {0.217, -0.972, -0.092}, {0.905, 0.166, 0.391}};
+inline const Bones kHer{{{{0.0000, -0.0083, 0.0553}, {0.0000, 0.0029, 0.0588}, {0.0000, 0.0129, 0.0613}, {0.0000, 0.0233, 0.0722}, {0.0000, 0.0136, 0.0931}, {0.0000, -0.0168, 0.0985}}}, {{{0.0274, -0.0390, -0.0367}, {0.1322, 0.0066, -0.0089}, {0.0984, 0.0111, -0.2532}, {0.0750, -0.1151, -0.2246}}}, {{{-0.0274, -0.0390, -0.0367}, {-0.1322, 0.0066, -0.0089}, {-0.0984, 0.0111, -0.2532}, {-0.0750, -0.1151, -0.2246}}}, {{{0.0476, 0.0021, -0.4151}, {0.0299, 0.0332, -0.4123}}}, {{{-0.0476, 0.0021, -0.4150}, {-0.0299, 0.0332, -0.4123}}}, {0.289, 0.245, -0.925}, {0.283, -0.945, -0.162}, {0.915, 0.215, 0.342}};
 
 // Lays a stroke over the upper body. The guitar hangs from the hips, so the hands stay where they are and both arms are worked out again.
 inline void carry(Body& body, const Carry& c, const Bones& bones)
@@ -410,6 +410,7 @@ inline double turn_round(double u, double gap) // half a stroke, from the string
     const double a = std::sin(kPi / 2 * std::clamp(u, 0.0, 1.0)), k = .25 + .75 * std::clamp((gap - .18) / .15, 0.0, 1.0);
     return a * (1 - k) + std::sin(kPi / 2 * a) * k;
 }
+inline constexpr double kOverPickups = -.070; // the pieces strum at the end of the neck: so much nearer to the bridge
 inline Pick pick_at(const std::vector<Stroke>& S, double t)
 {
     const auto next = std::lower_bound(S.begin(), S.end(), t, [](const Stroke& s, double v) { return s.t < v; });
@@ -436,46 +437,6 @@ inline Pick pick_at(const std::vector<Stroke>& S, double t)
     const double out = end * std::sin(kPi / 2 * std::min(u / half, 1.0)) * (1 + (gap > .8 ? .25 * smooth(u / .5) : 0)), back = go * std::sin(kPi / 2 * std::min(d / half, 1.0));
     return {out * w + back * (1 - w), smooth((u - .06) / .22) * smooth((d - .05) / .20)};
 }
-
-struct Look {
-    double at = 0, yaw = 0, pitch = 0, much = 0; // seconds; degrees to the left and down; how much of it
-};
-// Where somebody looks through the song: at the hands, a mate, the crowd, up; in between the head goes as the captured one did
-inline std::vector<Look> looks(const std::string& role, const std::vector<double>& loud, double from, double to, double beat, Chance& g)
-{
-    struct Place { double yaw, pitch, much, calm, wild; };
-    static const std::map<std::string, std::vector<Place>> all = {
-        {"guitar", {{24, 22, .8, 4, 2}, {-42, 4, .75, 2, 2}, {-14, -2, .6, 2, 3}, {12, -3, .6, 2, 2}, {4, -14, .8, 1, 2}, {-10, 30, .6, 1, 2}}},
-        {"bass", {{24, 20, .8, 3, 2}, {42, 4, .75, 2, 2}, {14, -2, .6, 2, 3}, {-12, -3, .6, 2, 2}, {0, -12, .7, 1, 2}, {-36, 0, .6, 1, 1}}},
-        {"drums", {{26, 8, .6, 2, 2}, {-26, 8, .6, 2, 2}, {0, -4, .6, 2, 3}, {-55, 2, .5, 1, 1}}},
-        {"keys", {{45, 2, .6, 2, 2}, {0, -4, .6, 2, 3}, {20, 0, .6, 1, 2}}}};
-    std::vector<Look> out{{from - 99, 0, 0, 0}};
-    const auto places = all.find(role);
-    if (places == all.end())
-        return out;
-    int last = -1;
-    for (double t = from + g.real(2, 7) * beat; t < to;) {
-        const double e = loud[std::clamp<size_t>(static_cast<size_t>(std::max(t, 0.0) / (4 * beat)), 0, loud.size() - 1)];
-        double sum = 0;
-        const auto weight = [&](size_t i) { const Place& p = places->second[i]; return static_cast<int>(i) == last ? 0.0 : p.calm * (1 - std::min(e, 1.0)) + p.wild * std::min(e, 1.0); };
-        for (size_t i = 0; i < places->second.size(); ++i)
-            sum += weight(i);
-        double x = g.real(0, sum);
-        size_t n = 0;
-        while (n + 1 < places->second.size() && (x -= weight(n)) > 0)
-            ++n;
-        last = static_cast<int>(n);
-        const Place& p = places->second[n];
-        out.push_back({t, p.yaw + g.real(-5, 5), p.pitch + g.real(-3, 3), p.much * g.real(.85, 1.05)});
-        t += std::max(g.real(3, 8) * beat, 1.3);
-        if (g.real(0, 1) < .78) {
-            out.push_back({t, p.yaw, p.pitch, 0});
-            t += std::max(g.real(3, 12) * beat, 1.5);
-        }
-    }
-    return out;
-}
-
 
 // One piece at a beat of it (0 to 18). The turns come out against the world, as a clip has them.
 // `sharp`: straight from sample to sample, for drumsticks, which stop where they hit.
@@ -522,10 +483,12 @@ inline void sample(const Library& lib, const Piece& p, double beat, const Pick* 
 } // namespace festival::moves
 #include "drummer.h"
 #include "pianist.h"
+#include "natural.h"
+#include "bassist.h"
 namespace festival::moves {
 
 // The clip for one person, ready to be written. `book`: what the drummer hits in this song, if that is known.
-inline std::string compose(const Library& lib, const Request& r, const std::string& who, const std::vector<double>& loud, const Song* song, const std::vector<uint32_t>* book)
+inline std::string compose(const Library& lib, const Request& r, const std::string& who, const std::vector<double>& loud, const Song* song, const std::vector<uint32_t>* book, std::string* hands = nullptr)
 {
     const double beat = 60 / r.bpm;
     const std::string role = who.substr(who.find('-') + 1);
@@ -558,14 +521,21 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         order.push_back(choice);
         feet = lib.pieces[choice].to;
     }
+    const bool drums = role == "drums" && book, keys = role == "keys", bass = role == "bass";
+    const Drums part = drums || ((keys || bass) && book) ? drums_of(*book, Chance(r.seed + "-" + who + "-hits"), r.from) : Drums{};
+    const auto plucks = bass ? line_of(r, loud, part.kicks, Chance(r.seed + "-" + who + "-line")) : std::vector<Pluck>{};
     auto hits = lib.grid ? strokes(r) : std::vector<Stroke>{};
     accents(hits, song, r);
+    for (const Pluck& p : plucks) // the body goes into the notes on the kick drum
+        if (p.kick)
+            hits.push_back({p.t - r.first_beat, 1, p.strong, p.until - p.t, std::clamp(.35 + .6 * p.strong, 0.0, 1.0)});
     const auto through = pushes(hits, loud, beat, Chance(r.seed + "-" + who + "-body"));
-    const Bones& bones = who.starts_with("lucia") ? kHer : kHim;
-    const auto eyes = looks(role, loud, r.from - r.first_beat, r.to - r.first_beat, beat, g);
+    const Bones &bones_of = who.starts_with("lucia") || who.starts_with("female") ? kHer : kHim, &bones = who.starts_with("lucia") ? kHer : kHim;
+    const bool drives = role == "guitar" || role == "drums" || keys || bass, hers = who.starts_with("lucia") || who.starts_with("female");
+    Chance own(r.seed + "-" + who + "-habits");
+    const auto eyes = looks(role, loud, r.from - r.first_beat, r.to - r.first_beat, beat, own);
+    const Habits habits(own, r.from - r.first_beat, r.to - r.first_beat);
     const double nods = role == "guitar" || role == "bass" ? 1.0 : role == "drums" ? .6 : role == "keys" ? .5 : 0;
-    const bool drums = role == "drums" && book, keys = role == "keys";
-    const Drums part = drums || (keys && book) ? drums_of(*book, Chance(r.seed + "-" + who + "-hits"), r.from) : Drums{};
     const Score score = keys ? score_of(r, loud, part.kicks, Chance(r.seed + "-" + who + "-score")) : Score{};
     const auto frames = static_cast<uint32_t>(std::max(2.0, std::ceil((r.to - r.from) * kFps)));
     std::string out = lib.head;
@@ -576,6 +546,18 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
     Body a, b;
     std::array<Quat, kBones> before{};
     size_t eye = 0;
+    Slide slide;
+    Vec where{}; // the hands, on average from a tenth of a second to half a second into the clip
+    int looked = 0;
+    // Each hand of the drummer for a second and a half from its first hit on: only for the log, to see whether the sticks land where they should
+    std::array<Vec, 2> strikes{};
+    std::array<int, 2> struck{}, since{-1, -1};
+    for (int s = 0; drums && s < 2; ++s)
+        for (const Hit& h : part.hands[s])
+            if (h.t > r.from + 1) {
+                since[s] = static_cast<int>(std::ceil((h.t - r.from) * kFps));
+                break;
+            }
     for (uint32_t i = 0; i < frames; ++i) {
         const double t = r.from + i / kFps - r.first_beat, at = t / beat; // from the first beat on
         const int n = static_cast<int>(std::floor(at / lib.beats));
@@ -588,11 +570,11 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         }
         sample(lib, lib.pieces[order[n - first]], u, &pick, way, role == "drums", a);
         if (drums)
-            only_sway(a, u, lib.pieces[order[n - first]].energy == 0);
+            only_sway(a, u, lib.pieces[order[n - first]].energy == 0, lib.samples);
         if (u < fade && n > first) {
             sample(lib, lib.pieces[order[n - first - 1]], u + lib.beats, &pick, way, role == "drums", b);
             if (drums)
-                only_sway(b, u, lib.pieces[order[n - first - 1]].energy == 0);
+                only_sway(b, u + lib.beats, lib.pieces[order[n - first - 1]].energy == 0, lib.samples);
             const auto w = static_cast<float>(smooth(u / fade));
             for (int c = 0; c < 3; ++c)
                 a.root[c] = b.root[c] * (1 - w) + a.root[c] * w;
@@ -601,6 +583,12 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         }
         if (drums)
             drum(a, part, who.starts_with("female") ? kHerSits : kHimSits, t + r.first_beat, at);
+        if (drives && role != "drums") {
+            Stand s = habits.stand_at(t);
+            if (keys) // the hands have to stay where the keys are
+                s.yaw *= .4, s.back *= .5;
+            shift_weight(a, s, hers ? kHer : kHim, hers ? kHerHips : kHisHips);
+        }
         if (keys)
             play_keys(a, score, who.starts_with("female") ? kHerSits : kHimSits, who.starts_with("female") ? kHerHand : kHisHand, t + r.first_beat, at);
         // The head: somewhere to look, and a nod on the beat
@@ -609,13 +597,13 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         Look look = eyes[eye];
         if (eye + 1 < eyes.size()) {
             const Look& to = eyes[eye + 1];
-            const double w = smooth(1 - (to.at - t) / .5);
-            look = {t, look.yaw * (1 - w) + to.yaw * w, look.pitch * (1 - w) + to.pitch * w, look.much * (1 - w) + to.much * w};
+            const double w = smooth(1 - (to.at - t) / to.takes);
+            look = {t, look.yaw * (1 - w) + to.yaw * w, look.pitch * (1 - w) + to.pitch * w, look.much * (1 - w) + to.much * w, 0, w > .5 ? to.hands : look.hands};
         }
         if (look.much > 0) {
             const Quat c = a.turn[Spine6];
             const double fx = -2.0 * (c.x * c.y - c.w * c.z), fy = -(1.0 - 2.0 * (c.x * c.x + c.z * c.z)); // where the chest faces: -y, turned
-            const Quat want = turn_z(std::atan2(fx, -fy) + look.yaw * kPi / 180) * turn_x(look.pitch), head = mix(a.turn[Head], want, static_cast<float>(look.much));
+            const Quat want = turn_z(std::atan2(fx, -fy) + (look.yaw + 3 * habits.head_yaw.at(t / 1.7)) * kPi / 180) * turn_x(look.pitch + 2.5 * habits.head_pitch.at(t / 1.3)), head = mix(a.turn[Head], want, static_cast<float>(look.much));
             const auto in = static_cast<float>(smooth(look.much / .3)); // the neck goes over to it little by little
             a.turn[Neck0] = mix(a.turn[Neck0], mix(c, head, .3f), in);
             a.turn[Neck2] = mix(a.turn[Neck2], mix(c, head, .65f), in);
@@ -625,14 +613,35 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
             const double bars = std::clamp(at / 4 - .5, 0.0, static_cast<double>(loud.size() - 1));
             const auto bar = static_cast<size_t>(bars);
             const double e = std::clamp((loud[bar] + (loud[std::min(bar + 1, loud.size() - 1)] - loud[bar]) * (bars - bar) - .25) / .75, 0.0, 1.0);
-            const double whole = std::floor(at + .10), v = at + .10 - whole, down = (1 - std::cos(2 * kPi * std::pow(v, .72))) / 2, two = std::fmod(std::abs(whole), 2.0) == 1 ? 1.0 : .75;
-            const double deep = (3.5 + 7.5 * e) * down * two * nods;
-            a.turn[Neck0] = a.turn[Neck0] * turn_x(deep * .35 - 2 * e * nods);
-            a.turn[Neck2] = a.turn[Neck2] * turn_x(deep * .65 - 2 * e * nods);
-            a.turn[Head] = a.turn[Head] * turn_x(deep - 2 * e * nods);
+            const double whole = std::floor(at + .10), v = at + .10 - whole, down = (1 - std::cos(2 * kPi * std::pow(v, .72))) / 2, odd = std::fmod(std::abs(whole), 2.0);
+            // Nobody nods through a whole song: it comes and goes, and is sometimes only on every second beat
+            const double when = whole * beat, lot = smooth((habits.nod.at(when / 6.5) + .30 + .25 * e) / .75), two = odd == 1 ? 1.0 : .75 * smooth((habits.half.at(when / 11) + .35) / .3);
+            const double deep = (3.5 + 7.5 * e) * down * two * nods * lot * (1 + .3 * habits.head_pitch.at(whole * .71));
+            a.turn[Neck0] = a.turn[Neck0] * turn_x(deep * .35 - 1.5 * e * nods);
+            a.turn[Neck2] = a.turn[Neck2] * turn_x(deep * .65 - 1.5 * e * nods);
+            a.turn[Head] = a.turn[Head] * turn_x(deep - 1.5 * e * nods);
         }
-        if (lib.grid)
-            carry(a, carry_at(through, t), bones);
+        // The chest goes along with where somebody looks, and wanders a little by itself
+        const double lean_yaw = .16 * look.yaw * look.much + 3.5 * habits.yaw.at(t / 3.1), lean_pitch = .13 * look.pitch * look.much + 2.2 * habits.pitch.at(t / 4.3), lean_roll = 2.4 * habits.roll.at(t / 3.7);
+        if (lib.grid) {
+            Carry c = carry_at(through, t);
+            c.yaw += lean_yaw, c.pitch += lean_pitch, c.roll += lean_roll, c.along += kOverPickups;
+            carry(a, c, bones);
+        }
+        if (bass) { // less in the shoulder than somebody who strums, and more in the knees
+            const Carry c = carry_at(through, t);
+            const double bars = std::clamp(at / 4 - .5, 0.0, static_cast<double>(loud.size() - 1));
+            const auto bar = static_cast<size_t>(bars);
+            const double e = std::clamp((loud[bar] + (loud[std::min(bar + 1, loud.size() - 1)] - loud[bar]) * (bars - bar) - .2) / .8, 0.0, 1.0); // wilder where the song is loud
+            const double lot = smooth((habits.sway.at(t / 7.5) + .55) / .9), rock = std::sin(kPi * at / 2) * (1.0 + 2.2 * e) * lot, bounce = (1 + std::cos(2 * kPi * (at - .06))) / 2 * (.003 + .013 * e) * lot;
+            carry(a, {.6 * c.yaw + .8 * rock + lean_yaw, .75 * c.pitch + lean_pitch, .5 * c.roll + rock + lean_roll, .35 * c.lift, .35 * c.ahead, 0, 0, 0, 0, 0, c.dip + bounce}, bones);
+            play_bass(a, plucks, who.starts_with("lucia") ? kHerSits : kHimSits, bones, who.starts_with("lucia") ? kHerBass : kHisBass, who.starts_with("lucia") ? kHerHand : kHisHand, t + r.first_beat, at, slide);
+        }
+        if (hands && (keys || role == "drums") && i >= 3 && i < 15) // pictures: the same moments as in festival.luau, `direct`
+            where = where + hands_of(a, hers ? kHerSits : kHimSits, bones_of, keys ? (hers ? &kHerHand : &kHisHand) : nullptr), ++looked;
+        for (int s = 0; hands && drums && s < 2; ++s)
+            if (const int late = static_cast<int>(i) - since[s]; since[s] >= 0 && late >= 0 && late < 45)
+                strikes[s] = strikes[s] + hands_of(a, hers ? kHerSits : kHimSits, bones_of, nullptr, s), ++struck[s];
         std::copy(a.root.begin(), a.root.end(), line.begin());
         for (int k = 0; k < kBones; ++k) {
             Quat q = a.turn[k];
@@ -643,6 +652,16 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         }
         std::memcpy(out.data() + start + i * row * 4, line.data(), row * 4);
     }
+    if (looked) { // to the right, ahead and up from the player's mark, as everywhere in the scripts
+        char text[96];
+        std::snprintf(text, sizeof(text), "%s%s:%.4f/%.4f/%.4f", hands->empty() ? "" : ",", who.c_str(), -where.x / looked, -where.y / looked, where.z / looked);
+        *hands += text;
+        for (int s = 0; s < 2; ++s)
+            if (struck[s] == 45) {
+                std::snprintf(text, sizeof(text), ",%s-%s:%.4f/%.4f/%.4f@%.3f", who.c_str(), s == 0 ? "left" : "right", -strikes[s].x / 45, -strikes[s].y / 45, strikes[s].z / 45, since[s] / kFps);
+                *hands += text;
+            }
+    }
     return out;
 }
 
@@ -650,8 +669,9 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
 class Maker {
 public:
     Maker(std::filesystem::path pieces, std::filesystem::path clips) : pieces_(std::move(pieces)), clips_(std::move(clips)) {}
-    void make(const Request& r, const std::string& name, const Song* song)
+    std::string make(const Request& r, const std::string& name, const Song* song) // gives where the hands of the drummer and at the keys should be
     {
+        std::string hands;
         sweep(name);
         std::filesystem::create_directories(clips_);
         const auto loud = loud_bars(song, r);
@@ -669,7 +689,7 @@ public:
             auto& lib = libraries_[who];
             if (!lib)
                 lib = read_library(pieces_ / (who + ".moves"));
-            const std::string clip = compose(*lib, r, who, loud, song, known == book_.end() ? nullptr : &known->second);
+            const std::string clip = compose(*lib, r, who, loud, song, known == book_.end() ? nullptr : &known->second, &hands);
             const auto path = clips_ / ("fest-now-" + name + "-" + who + ".vian");
             std::ofstream f(path, std::ios::binary);
             f.write(clip.data(), static_cast<std::streamsize>(clip.size()));
@@ -678,6 +698,7 @@ public:
                 throw std::runtime_error("could not write " + path.filename().string());
         }
         last_ = name;
+        return hands;
     }
     void sweep(const std::string& keep = {})
     {

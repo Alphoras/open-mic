@@ -51,7 +51,8 @@ int wmain(int argc, wchar_t** argv)
             std::printf("\n");
         }
         const auto began = std::chrono::steady_clock::now();
-        moves::Maker(argv[1], argv[2]).make(r, "test", song.get());
+        const std::string hands = moves::Maker(argv[1], argv[2]).make(r, "test", song.get());
+        std::printf("hands: %s\n", hands.c_str());
         std::printf("made in %.2f s, from %.4f, bpm %.4f, first beat %.4f, %zu notes\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), r.from, r.bpm, r.first_beat, r.notes.size());
     } catch (const std::exception& e) {
         std::printf("FAIL  %s\n", e.what());

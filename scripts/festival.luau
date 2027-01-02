@@ -586,7 +586,7 @@ function real.ask_moves(from: number)
         say("the band plays without this song's own movements: " .. tostring(engine.state.moves_error or engine.state.moves))
         return
     end
-    real.clips = { name = engine.state.moves_name, from = from, who = who }
+    real.clips = { name = engine.state.moves_name, from = from, who = who, hands = engine.state.moves_hands }
     local files = {}
     for _, w in ipairs(list) do
         table.insert(files, "fest-now-" .. real.clips.name .. "-" .. w)
@@ -1784,6 +1784,7 @@ local function set_stage(): boolean
     feet_down()
     -- Bodies differ, so the keyboard and the drums go to where the hands really are
     local fits = {}
+    real.fits = fits
     for _, a in ipairs(actors) do
         local prop = if a.role == "drums" then "kit" elseif a.role == "keys" then "board" else nil
         if prop then
@@ -2171,6 +2172,13 @@ local function direct(now: number)
             real.song_at = clock()
         end
         say(string.format("%.1f s: the band plays, %.0f ms after the beginning of their clips", now, if real.clips then (ahead - real.clips.from) * 1000 else 0))
+    end
+    if real.clips and real.clips.hands and not real.due then
+        if not real.clips.watched then
+            real.clips.watched = true
+            stage.watch(real.fits or {}, real.clips.hands, real.clips.from + stage.WATCH_FROM, real.clips.from + 0.5) -- early: the picture is only just fading in
+        end
+        stage.watch_tick(ahead)
     end
     real.faces.tick(real.players(), if g.over then 4 else mult_of(g.streak))
     local bar = math.floor((ahead - TRACK.first_beat) / (4 * BEAT))

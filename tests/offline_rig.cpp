@@ -1648,10 +1648,11 @@ int main(int argc, char** argv)
         int fitted = 0;
         for (const auto& s : g_logs) {
             double a = 99, b = 99, c = 99;
-            if (const auto at = s.find("the hands are "); at != std::string::npos && std::sscanf(s.c_str() + at, "the hands are %lf cm right, %lf ahead, %lf up", &a, &b, &c) == 3)
+            if (const auto at = s.find("the hands are "); at != std::string::npos && s.find(", playing: ") == std::string::npos && std::sscanf(s.c_str() + at, "the hands are %lf cm right, %lf ahead, %lf up", &a, &b, &c) == 3)
                 fitted += std::max({std::abs(a), std::abs(b), std::abs(c)}) < 9;
         }
         check(fitted == 2, "keyboard and drums were moved to the hands");
+        check(mode != "song" || (has("-keys, playing: the hands are ") && has("-keys: moves ") && has("-drums: moves ")), "the keyboard and the drums go to where the hands are while playing");
         check(g_fx.empty() && (mode == "stop" || mode == "knocked" || g_fx_made > 0), "sparks and flames were put out");
         if (guitar) {
             check(has("layout 4") && has("layout 4 with strumming") == (asked == "strum"), "the guitar was kept as the controller");

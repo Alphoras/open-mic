@@ -60,7 +60,7 @@ std::string g_load_path;
 
 festival::moves::Maker* g_moves = nullptr;
 std::thread g_mover;
-std::string g_moves_state = "none", g_moves_name, g_moves_error; // none | making | ready | error; under g_load_m
+std::string g_moves_state = "none", g_moves_name, g_moves_error, g_moves_hands; // none | making | ready | error; under g_load_m
 
 vise_str_view_t view(std::string_view s) { return {s.data(), s.size()}; }
 
@@ -254,12 +254,12 @@ void make_moves(const std::map<std::string, std::string>& m)
         g_moves_state = "making";
     }
     g_mover = festival::guarded("the movements", [r, name = std::string(name), song = g_audio->song()] {
-        std::string error;
+        std::string error, hands;
         const double began = festival::qpc_seconds();
         try {
             if (r.who.empty() || !(r.bpm >= 40 && r.bpm <= 300) || !(r.to > r.from && r.to - r.from < 1200) || std::abs(r.first_beat) > 600)
                 throw std::runtime_error("that is no song");
-            g_moves->make(r, name, song.get());
+            hands = g_moves->make(r, name, song.get());
         } catch (const std::exception& e) {
             error = e.what();
         }
@@ -267,6 +267,7 @@ void make_moves(const std::map<std::string, std::string>& m)
             std::lock_guard lock(g_load_m);
             g_moves_state = error.empty() ? "ready" : "error";
             g_moves_error = error;
+            g_moves_hands = hands;
         }
         char line[120];
         std::snprintf(line, sizeof(line), "movements for %zu people, %.0f s long, made in %.2f s", r.who.size(), r.to - r.from, festival::qpc_seconds() - began);
@@ -283,7 +284,7 @@ void send_state(const char* kind, bool bands = false)
         load_state = g_load_state;
         load_error = g_load_error;
         load_path = g_load_path;
-        moves = "\"moves\":\"" + g_moves_state + "\",\"moves_name\":\"" + g_moves_name + "\",\"moves_error\":\"" + escape(g_moves_error) + "\",";
+        moves = "\"moves\":\"" + g_moves_state + "\",\"moves_name\":\"" + g_moves_name + "\",\"moves_hands\":\"" + g_moves_hands + "\",\"moves_error\":\"" + escape(g_moves_error) + "\",";
     }
     char head[640];
     std::snprintf(head, sizeof(head),
