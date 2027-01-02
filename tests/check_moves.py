@@ -7,6 +7,16 @@ HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..
 import numpy as np, make_clips as M, make_moves as V
 WHO = ['jason-guitar', 'lucia-bass', 'lucia-guitar', 'jason-bass', 'male-drums', 'female-drums', 'male-keys', 'female-keys', 'male-clap', 'female-clap']
 
+SPOT = {(0, 0): (.355, -.800, .696), (0, 3): (.626, -.685, .746), (0, 4): (.505, -.755, 1.038), (1, 0): (.255, -.688, .661), (1, 1): (-.359, -.778, .626), (1, 2): (-.484, -.775, .903)}      # by hand and drum, as plugin/src/drummer.h
+
+
+def book():
+    b = open(os.path.join(ROOT, 'clips', 'moves', 'songs.drums'), 'rb').read(); at = 8; out = {}; num = lambda: int.from_bytes(b[at:at + 4], 'little')
+    count = num(); at += 4
+    for _ in range(count): n = num(); k = b[at + 4:at + 4 + n].decode(); at += 4 + n; n = num(); v = np.frombuffer(b, '<u4', n, at + 4); at += 4 + 4 * n; out[k] = [(int(x & 0xFFFFF), int(x >> 20 & 7), int(x >> 23 & 1), int(x >> 24)) for x in v]
+    return out
+BOOK = book()
+
 
 def read(path):
     b = open(path, 'rb').read(); n = int.from_bytes(b[12:16], 'little'); head = len(M.header(0)); a = np.frombuffer(b[head:], '<f4'); assert len(a) == n * 267, (path, len(a), n); a = a.reshape(n, 267); return a[:, :3].astype(float), M.mocap.q2m(a[:, 3:].reshape(-1, 4).astype(float)).reshape(n, 66, 3, 3), np.linalg.norm(a[:, 3:].reshape(n, 66, 4), axis=2)
@@ -43,7 +53,15 @@ def measure(a):
         for v in T: j = abs(cross - v).argmin(); (late.append(cross[j] - v) if abs(cross[j] - v) < .05 else None); missed += abs(cross[j] - v) >= .05
         at = np.interp(T, t, y); say.append('%d of %d notes struck, %.0f ms off on average, most %.0f; the pick goes %.0f mm; on a note it is %.0f mm before the strings, between long notes up to %.0f' % (len(late), len(T), 1000 * np.mean(np.abs(late)), 1000 * np.max(np.abs(late)), 1000 * np.ptp(np.percentile(x, (2, 98))), 1000 * np.median(g['strings'] - at), 1000 * (g['strings'] - y.min())))
         if missed > .03 * len(T) or np.mean(np.abs(late)) > .012: bad.append('strokes off the notes')
-    if inst == 'drums':
+    if inst == 'drums' and song in BOOK:
+        fl = sk['SKEL_L_Foot'][2, 3] - .062; off = []; kinds = set()
+        for ms, k, right, high in BOOK[song]:
+            i = round((ms / 1000 - start) * 30)
+            if k > 4 or not 9 < i < n - 9: continue
+            s = 'LR'[right]; p = F[i]; wr, fd, pn, _, _ = M.round_stick(sk, s); j = M.SIDE[s] + 3; S = p.R[j] @ M.frame(M.REST[j], M.PALM_OUT[s]) @ M.frame(fd, pn).T; tip = p.P[s + '_Hand'] - S @ wr - S[:, 1] * M.STICK; off.append(np.linalg.norm(tip - [*SPOT[right, k][:2], SPOT[right, k][2] + fl + .007])); kinds.add(k)
+        off = np.array(off); say.append('%d hits on %d drums, the tip %.1f cm from the middle of the spot, most %.1f' % (len(off), len(kinds), 100 * off.mean(), 100 * off.max()))
+        if off.max() > .045: bad.append('a stick that does not land')
+    elif inst == 'drums':
         hands = [P(s + '_Hand')[:, 2] for s in 'LR']; v = np.diff(hands[0]); say.append('left hand goes %.0f cm up and down' % (100 * np.ptp(hands[0]))); fine = np.arange(0, n - 1, .1); z = np.interp(fine, np.arange(n), hands[0]); down = [t[0] + fine[i] / 30 for i in range(80, len(z) - 20) if z[i] < z[i:i + 20].min() + .004 <= z[i - 1] and np.ptp(z[i - 80:i + 1]) > .05]; off = np.array([((d * bpm / 60 * 4 + .5) % 1 - .5) * 15 / bpm for d in down]); say.append('%d strokes, %.0f ms off the grid' % (len(off), 1000 * np.median(abs(off))))
         if len(off) and np.median(abs(off)) > .025: bad.append('drums off the beat')
     return '%-9s %-13s %s%s' % (song, name, '; '.join(say), ''.join('\n   FAIL  ' + b for b in bad)), bool(bad)

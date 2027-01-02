@@ -43,7 +43,7 @@ $jobs = foreach ($m in $Modes) {
     Copy-Item "$root\scripts\lib\*.luau" "$d\bin\scripts\lib" -Force
     New-Item -ItemType Directory -Force "$d\bin\scripts\vi_emotes\poses" | Out-Null
     Get-ChildItem "$d\bin\scripts\vi_emotes\poses" -Filter "fest-*.vian" | Remove-Item; Copy-Item "$root\clips\out\*.vian" "$d\bin\scripts\vi_emotes\poses" -Force
-    New-Item -ItemType Directory -Force "$d\bin\scripts\festival\moves" | Out-Null; Copy-Item "$root\clips\moves\*.moves" "$d\bin\scripts\festival\moves" -Force
+    New-Item -ItemType Directory -Force "$d\bin\scripts\festival\moves" | Out-Null; Copy-Item "$root\clips\moves\*.moves", "$root\clips\moves\*.drums" "$d\bin\scripts\festival\moves" -Force
     Copy-Item "$root\songs\test_track\chart.luau" "$d\bin\scripts\lib\festival_test_track.luau" -Force
     New-Item -ItemType Directory -Force "$d\bin\scripts\festival\fonts" | Out-Null; Copy-Item "$root\scripts\festival\fonts\*.ttf" "$d\bin\scripts\festival\fonts" -Force
     New-Item -ItemType Directory -Force "$d\bin\scripts\festival\crowd" | Out-Null; Copy-Item "$root\scripts\festival\crowd\*.m4a" "$d\bin\scripts\festival\crowd" -Force

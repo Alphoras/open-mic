@@ -519,8 +519,12 @@ inline void sample(const Library& lib, const Piece& p, double beat, const Pick* 
     }
 }
 
-// The clip for one person, ready to be written
-inline std::string compose(const Library& lib, const Request& r, const std::string& who, const std::vector<double>& loud, const Song* song)
+} // namespace festival::moves
+#include "drummer.h"
+namespace festival::moves {
+
+// The clip for one person, ready to be written. `book`: what the drummer hits in this song, if that is known.
+inline std::string compose(const Library& lib, const Request& r, const std::string& who, const std::vector<double>& loud, const Song* song, const std::vector<uint32_t>* book)
 {
     const double beat = 60 / r.bpm;
     const std::string role = who.substr(who.find('-') + 1);
@@ -559,6 +563,8 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
     const Bones& bones = who.starts_with("lucia") ? kHer : kHim;
     const auto eyes = looks(role, loud, r.from - r.first_beat, r.to - r.first_beat, beat, g);
     const double nods = role == "guitar" || role == "bass" ? 1.0 : role == "drums" ? .6 : role == "keys" ? .5 : 0;
+    const bool drums = role == "drums" && book;
+    const Drums part = drums ? drums_of(*book, Chance(r.seed + "-" + who + "-hits"), r.from) : Drums{};
     const auto frames = static_cast<uint32_t>(std::max(2.0, std::ceil((r.to - r.from) * kFps)));
     std::string out = lib.head;
     std::memcpy(out.data() + 12, &frames, 4);
@@ -579,14 +585,20 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
             way = std::clamp((pick.x - pick_at(hits, t - .030).x) / .5, -1.0, 1.0);
         }
         sample(lib, lib.pieces[order[n - first]], u, &pick, way, role == "drums", a);
+        if (drums)
+            only_sway(a, u, lib.pieces[order[n - first]].energy == 0);
         if (u < fade && n > first) {
             sample(lib, lib.pieces[order[n - first - 1]], u + lib.beats, &pick, way, role == "drums", b);
+            if (drums)
+                only_sway(b, u, lib.pieces[order[n - first - 1]].energy == 0);
             const auto w = static_cast<float>(smooth(u / fade));
             for (int c = 0; c < 3; ++c)
                 a.root[c] = b.root[c] * (1 - w) + a.root[c] * w;
             for (int k = 0; k < kBones; ++k)
                 a.turn[k] = mix(b.turn[k], a.turn[k], w);
         }
+        if (drums)
+            drum(a, part, who.starts_with("female") ? kHerSits : kHimSits, t + r.first_beat, at);
         // The head: somewhere to look, and a nod on the beat
         while (eye + 1 < eyes.size() && eyes[eye + 1].at <= t)
             ++eye;
@@ -639,13 +651,21 @@ public:
         sweep(name);
         std::filesystem::create_directories(clips_);
         const auto loud = loud_bars(song, r);
+        if (!read_) {
+            read_ = true;
+            try {
+                book_ = read_drums(pieces_ / "songs.drums");
+            } catch (const std::exception&) { // no reason for the band to stand still: the drummer keeps to the pieces
+            }
+        }
+        const auto known = book_.find(r.seed);
         for (const std::string& who : r.who) {
             if (who.empty() || who.find('-') == std::string::npos || who.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") != std::string::npos)
                 throw std::runtime_error("nobody is called " + who);
             auto& lib = libraries_[who];
             if (!lib)
                 lib = read_library(pieces_ / (who + ".moves"));
-            const std::string clip = compose(*lib, r, who, loud, song);
+            const std::string clip = compose(*lib, r, who, loud, song, known == book_.end() ? nullptr : &known->second);
             const auto path = clips_ / ("fest-now-" + name + "-" + who + ".vian");
             std::ofstream f(path, std::ios::binary);
             f.write(clip.data(), static_cast<std::streamsize>(clip.size()));
@@ -672,6 +692,8 @@ private:
     std::filesystem::path pieces_, clips_;
     std::map<std::string, std::shared_ptr<Library>> libraries_;
     std::string last_;
+    DrumBook book_; // by the song's id
+    bool read_ = false;
 };
 
 } // namespace festival::moves

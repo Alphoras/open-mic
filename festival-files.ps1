@@ -54,7 +54,7 @@ Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'clips\out') -Filter 'fest-*
     $FestivalFiles["scripts\vi_emotes\poses\$($_.Name)"] = "clips\out\$($_.Name)"
 }
 # What those of a song are put together from while you play
-Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'clips\moves') -Filter '*.moves' | Sort-Object Name | ForEach-Object {
+Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'clips\moves') | Where-Object Extension -in '.moves', '.drums' | Sort-Object Name | ForEach-Object {
     $FestivalFiles["scripts\festival\moves\$($_.Name)"] = "clips\moves\$($_.Name)"
 }
 function Get-FestivalManifest([string]$Bin) {

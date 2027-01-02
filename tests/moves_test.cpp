@@ -22,7 +22,7 @@ int wmain(int argc, wchar_t** argv)
             return std::atof(m[1].str().c_str());
         };
         moves::Request r;
-        r.bpm = value("bpm"), r.first_beat = value("first_beat"), r.seed = "test";
+        r.bpm = value("bpm"), r.first_beat = value("first_beat"), r.seed = std::filesystem::path(argv[3]).parent_path().filename().string();
         r.from = argc > 6 ? _wtof(argv[5]) : r.first_beat - 240 / r.bpm - .05;
         r.to = argc > 6 ? _wtof(argv[6]) : value("length") + 8;
         for (const wchar_t* c = argv[4]; *c;) {
