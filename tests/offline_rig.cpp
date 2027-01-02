@@ -166,6 +166,8 @@ static std::set<uint64_t> g_objects, g_objects_gone, g_scenario;
 static int g_objects_asked = 0, g_partner_asks = 0, g_lights = 0;
 static std::set<uint64_t> g_fx;
 static int g_fx_made = 0;
+static int g_files_drawn = 0, g_most_files = 0; // pictures from files in one frame of a song: each costs a look at the disk
+static bool g_all_fx = true; // without them the sparks of old have to do
 static bool g_forced = false, g_copied = false;
 static bool g_alone = false; // "solo", "fetch": your partner is in the world but not with you, and nothing may be done to them
 static std::set<std::string> g_done_to_partner;
@@ -513,7 +515,7 @@ static vise_status_t fake(void* user, NativeCallContext& c) noexcept
     if (n == "GRAPHICS::DRAW_LIGHT_WITH_RANGE")
         ++g_lights;
     if (n == "STREAMING::HAS_NAMED_PTFX_ASSET_LOADED")
-        return ret({c.args[0] == 0xC27BFEA1u}), VISE_OK;
+        return ret({c.args[0] == 0xC27BFEA1u || (g_all_fx && (c.args[0] == 0xF47D1448u))}), VISE_OK; // core, anm_fire
     if (n == "GRAPHICS::_START_PTFX_LOOPED_AT_COORD") {
         g_fx.insert(700 + ++g_fx_made);
         return ret({static_cast<uint64_t>(700 + g_fx_made)}), VISE_OK;
@@ -691,7 +693,15 @@ static vise_luau_ui_bridge_v1 bridge()
     b.draw_line = [](void*, float x, float y, float x2, float y2, float r, float g, float bl, float a, float t) {
         op("L %.1f %.1f %.1f %.1f %.3f %.3f %.3f %.3f %.1f\n", x, y, x2, y2, r, g, bl, a, t);
     };
+    b.create_canvas = [](void*, uint32_t, uint32_t) -> uint32_t { static uint32_t n = 0; return ++n; };
+    b.update_canvas = [](void*, uint32_t, const uint8_t*, std::size_t, uint32_t) -> int { return 1; };
+    b.destroy_canvas = [](void*, uint32_t) {};
+    b.draw_canvas = [](void*, uint32_t id, float x, float y, float w, float h, float r, float g, float bl, float a) -> int {
+        op("I %.1f %.1f %.1f %.1f %.3f %.3f %.3f %.3f canvas%u\n", x, y, w, h, r, g, bl, a, id);
+        return 1;
+    };
     b.draw_image = [](void*, const char* path, float x, float y, float w, float h, float r, float g, float bl, float a) -> int {
+        ++g_files_drawn;
         op("I %.1f %.1f %.1f %.1f %.3f %.3f %.3f %.3f %s\n", x, y, w, h, r, g, bl, a, path);
         return 1;
     };
@@ -758,6 +768,7 @@ int main(int argc, char** argv)
         return 2;
     timeBeginPeriod(1); // sleeps to the millisecond, or the rig itself would be the coarsest clock here
     const std::string asked = argv[1]; // two are other modes with a twist
+    g_all_fx = asked != "solo";
     const std::string mode = asked == "drink" || asked == "bare" ? "page" : asked == "break" || asked == "wanted" || asked == "oldpose" || asked == "newpose" ? "stop" : asked == "solo" ? "alone" : asked == "guitar" || asked == "strum" ? "clean" : asked;
     g_drink = asked == "drink";
     g_stars = asked == "wanted" ? 1 : 0;
@@ -899,8 +910,10 @@ int main(int argc, char** argv)
         for (int n = 0; !quit; ++n) {
             std::this_thread::sleep_for(std::chrono::milliseconds(n % 3 ? 1 : d(rng)));
             g_frame.clear();
-            g_ops = 0;
+            g_ops = g_files_drawn = 0;
             draw(0);
+            if (g_song_time && g_song_time() > 1)
+                g_most_files = std::max(g_most_files, g_files_drawn);
             last_ops = g_ops;
             if (g_still)
                 g_ghosts += g_ops;
@@ -1427,6 +1440,8 @@ int main(int argc, char** argv)
         else
             check(last_ops > 0 || mode == "watch", "the results are still drawn afterwards");
     std::printf("%d pictures, at most %d draw calls in one\n", drawn.load(), max_ops);
+    std::printf("at most %d pictures from files in one frame of the song\n", g_most_files);
+    check(asked == "break" || g_most_files <= 4, "the effects on the road read no files");
     const auto last_arg = [&](const char* name, const char* filter = "") {
         std::string r;
         for (const auto& s : g_last_args)
@@ -1604,7 +1619,7 @@ int main(int argc, char** argv)
             check(has("song: Circoloco Records Radio: Bickering (Max Dean Remix) - Black Loun") && has("missed 0 so far"), "the song chosen in the menu plays, and its notes can be hit");
             check(g_previewed, "the menu plays a taste of the song");
             check(has("overdrive with") && has("overdrive ended"), "the overdrive starts and ends");
-            check(g_fx_made == 4, "sparks and flames in the overdrive");
+            check(g_fx_made >= 2 && g_fx_made % 2 == 0 && has("anm_fire_dj_pyro started"), "two fountains at the start of an overdrive");
         } else if (mode == "watch") {
             check(has("Watch,") && has("layout 2") && has("missed 0;") && has(" 5 stars"), "the band plays by itself");
         } else if (mode == "stop") {

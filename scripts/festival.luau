@@ -1875,6 +1875,7 @@ local function new_game()
         over = false, -- the overdrive is on
         overs = 0,
         over_at = -9.0,
+        over_end = -9.0,
         gain_at = -9.0,
         clock_at = nil :: number?, -- song time up to which the overdrive has been used up
         done = {} :: { [number]: string }, -- note index -> hit | miss
@@ -1929,7 +1930,7 @@ local function run_over(now: number)
     if g.over and g.clock_at then
         g.energy -= math.clamp(now - g.clock_at, 0, 1) / (OVER_BEATS * BEAT)
         if g.energy <= 0 then
-            g.energy, g.over = 0, false
+            g.energy, g.over, g.over_end = 0, false, clock()
             stage.pyro(false)
             say(string.format("overdrive ended at %.1f s", now))
         end
@@ -2318,6 +2319,7 @@ local function play_song()
             send({ cmd = "listen", on = false })
             real.crowd(0.22)
             real.cut_move("ready", "wide")
+            stage.put_out()
             say(string.format("%.1f s: the menu", at))
             real.page.pad = ui.pad
             real.break_at = at
@@ -3849,6 +3851,7 @@ local function draw_eye_round(w: number, h: number, now: number)
     end
 end
 
+real.effects = require("festival_effects")
 real.WAIT_ON_BUTTON = 0.10 -- s
 local function draw_highway(w: number, h: number, now: number)
     local g = game
@@ -3858,7 +3861,8 @@ local function draw_highway(w: number, h: number, now: number)
     local half = h * 0.29 -- half the width of the road at the strike line
     local depth = 3.2
     local mult = mult_of(g.streak)
-    local mc = if g.over then OVER_RGB else MULT_RGB[mult]
+    local level = real.effects.level(g, t)
+    local mc = real.effects.mix(MULT_RGB[mult], OVER_RGB, level)
     -- 0 = the strike line, 1 = the far end
     local function at(d: number): (number, number)
         local s = 1 / (1 + d * depth)
@@ -3869,7 +3873,7 @@ local function draw_highway(w: number, h: number, now: number)
     local bottom = strike + h * 0.05
     local far = 1 / (1 + depth)
     local beat = (now - TRACK.first_beat) / BEAT
-    local pulse = math.max(0, 1 - (beat % 1) * 2.2) * (0.05 + 0.05 * (mult - 1) + (if g.over then 0.10 else 0))
+    local pulse = math.max(0, 1 - (beat % 1) * 2.2) * (0.05 + 0.05 * (mult - 1) + 0.10 * level)
     local hurt = math.max(0, 1 - (t - g.broke_at) * 2.5) * 0.35
     local sb = far + (1 - far) * (bottom - top) / (strike - top)
     local rr, rg, rb = 0.03 + pulse * mc[1] + hurt, 0.02 + pulse * mc[2], 0.08 + pulse * mc[3]
@@ -3888,17 +3892,6 @@ local function draw_highway(w: number, h: number, now: number)
         line(cx + k * far, top, cx + k * sb, bottom, mc[1], mc[2], mc[3], if edge then 0.95 else 0.25, if edge then 4 else 2)
     end
 
-    if g.over then -- sparks climb along both edges
-        for i = 0, 27 do
-            local up = (t * (0.7 + (i * 37 % 10) / 14) + i * 0.137) % 1
-            local s0 = sb + (far - sb) * up
-            local side = if i % 2 == 0 then -1 else 1
-            local x = cx + side * (half * s0 + h * (0.004 + 0.022 * ((i * 53 % 17) / 17) * (0.4 + up)))
-            local size = h * 0.007 * (1.3 - up)
-            rect(x - size / 2, bottom - (bottom - top) * up - size, size, size * 2.4, 1, 0.75 + 0.25 * (i % 3) / 2, 0.35, (1 - up) * 0.9, size / 2)
-        end
-    end
-
     local first = math.ceil(beat)
     for k = first, first + math.ceil(LOOKAHEAD / BEAT) do
         local d = (TRACK.first_beat + k * BEAT - now) / LOOKAHEAD
@@ -3914,6 +3907,10 @@ local function draw_highway(w: number, h: number, now: number)
     local function lane_x(l: number, s: number): number
         return cx + (l - 2.5) * lane_w * s
     end
+
+    local road = { cx = cx, top = top, strike = strike, bottom = bottom, half = half, far = far, near = sb, h = h, w = w, lane_w = lane_w,
+        at = at, lane_x = lane_x, colours = colours, beat = beat }
+    real.effects.under(road, g, t, level)
 
     -- strike line
     for l = 1, 4 do
@@ -3983,21 +3980,7 @@ local function draw_highway(w: number, h: number, now: number)
         end
     end
 
-    -- a burst where a note was hit, and a glow while one is held
-    for l = 1, 4 do
-        local c = colours[l]
-        local age = (t - g.burst[l]) / 0.28
-        local x = lane_x(l, 1)
-        if age < 1 then
-            local r = lane_w * (0.35 + 0.55 * age)
-            rect(x - r, strike - r * 0.55, r * 2, r * 1.1, c[1], c[2], c[3], 0.45 * (1 - age), r * 0.55)
-            local r2 = lane_w * 0.32 * (1 - age)
-            rect(x - r2, strike - r2 * 0.7, r2 * 2, r2 * 1.4, 1, 1, 1, 0.8 * (1 - age), r2 * 0.7)
-        elseif g.holding[l] then
-            local r = lane_w * (0.42 + 0.05 * math.sin(t * 24))
-            rect(x - r, strike - r * 0.5, r * 2, r, c[1], c[2], c[3], 0.35, r * 0.5)
-        end
-    end
+    real.effects.over(road, g, t, level)
 
     if now < g.ready_until then
         text(cx, h * 0.62, "GET READY", h * 0.05, WHITE, math.min(1, (g.ready_until - now) * 2), 2, 1)
@@ -4022,10 +4005,7 @@ local function draw_highway(w: number, h: number, now: number)
     })
     local since = t - g.over_at
     if since < 1.3 then
-        local flash = math.max(0, 1 - since * 3) * 0.28
-        if flash > 0 then
-            rect(0, 0, w, h, 1, 0.9, 0.55, flash)
-        end
+        real.effects.opening(w, h, since)
         text(cx, h * 0.33 - since * h * 0.02, "OVERDRIVE!", h * (0.085 + 0.03 * math.max(0, 1 - since * 5)), OVER_RGB, math.min(1, (1.3 - since) * 2.5), 2, 1)
     end
 
@@ -4068,18 +4048,6 @@ local function draw_results(w: number, h: number)
     local r = results
     if not r then
         return
-    end
-    local t = clock() - r.at
-    if r.stars >= 3 then -- confetti
-        for i = 0, 89 do
-            local fall = t * (0.16 + (i * 29 % 13) / 90) - (i * 17 % 23) / 23 * 0.9
-            if fall > 0 and fall < 1.05 then
-                local c = LANE_RGB[i % 4 + 1]
-                local px = w * ((i * 61 % 90) / 90) + math.sin(t * 2 + i) * h * 0.02
-                local turn = math.abs(math.sin(t * (3 + i % 4) + i))
-                rect(px, h * fall, h * 0.009, h * (0.003 + 0.013 * turn), c[1], c[2], c[3], 0.9)
-            end
-        end
     end
     real.page.draw_results(w, h, r, r.title, busy)
 end
@@ -4350,6 +4318,7 @@ vise.ui.on_hud(function()
         real.fonts_again = if real.fonts_made then real.fonts_again + 1 else 0 -- another resolution: once more, there is no room for a third
         real.fonts_h = high
         real.make_fonts(high)
+        real.effects.prepare()
     end
     if real.pictures[1] then -- our pictures are read long before they are needed, one at a time
         pcall(vise.ui.draw_image, "festival/" .. table.remove(real.pictures) .. ".png", 0, 0, 1, 1, 1, 1, 1, 0.004)
