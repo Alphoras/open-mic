@@ -521,6 +521,7 @@ inline void sample(const Library& lib, const Piece& p, double beat, const Pick* 
 
 } // namespace festival::moves
 #include "drummer.h"
+#include "pianist.h"
 namespace festival::moves {
 
 // The clip for one person, ready to be written. `book`: what the drummer hits in this song, if that is known.
@@ -563,8 +564,9 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
     const Bones& bones = who.starts_with("lucia") ? kHer : kHim;
     const auto eyes = looks(role, loud, r.from - r.first_beat, r.to - r.first_beat, beat, g);
     const double nods = role == "guitar" || role == "bass" ? 1.0 : role == "drums" ? .6 : role == "keys" ? .5 : 0;
-    const bool drums = role == "drums" && book;
-    const Drums part = drums ? drums_of(*book, Chance(r.seed + "-" + who + "-hits"), r.from) : Drums{};
+    const bool drums = role == "drums" && book, keys = role == "keys";
+    const Drums part = drums || (keys && book) ? drums_of(*book, Chance(r.seed + "-" + who + "-hits"), r.from) : Drums{};
+    const Score score = keys ? score_of(r, loud, part.kicks, Chance(r.seed + "-" + who + "-score")) : Score{};
     const auto frames = static_cast<uint32_t>(std::max(2.0, std::ceil((r.to - r.from) * kFps)));
     std::string out = lib.head;
     std::memcpy(out.data() + 12, &frames, 4);
@@ -599,6 +601,8 @@ inline std::string compose(const Library& lib, const Request& r, const std::stri
         }
         if (drums)
             drum(a, part, who.starts_with("female") ? kHerSits : kHimSits, t + r.first_beat, at);
+        if (keys)
+            play_keys(a, score, who.starts_with("female") ? kHerSits : kHimSits, who.starts_with("female") ? kHerHand : kHisHand, t + r.first_beat, at);
         // The head: somewhere to look, and a nod on the beat
         while (eye + 1 < eyes.size() && eyes[eye + 1].at <= t)
             ++eye;

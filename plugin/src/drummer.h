@@ -137,6 +137,30 @@ inline std::pair<Vec, Vec> reach(const Vec& from, const Vec& to, double l1, doub
     return {from + way * k + (hint - way * hint.dot(way)).unit() * h, from + way * r};
 }
 
+struct Girdle {
+    double up = 3, ahead = 3; // degrees
+};
+// One arm, worked out from the hand: the shoulder moves on the chest, the elbow goes where `swing` (degrees outwards) lets it.
+// `top`: where Spine6 is. The fingers are not touched.
+inline void arm_to(std::array<Quat, kBones>& turn, int s, const Quat& chest, const Vec& top, const Sitting& who, const Girdle& g, const Vec& wrist, const Quat& held, double swing)
+{
+    const double k = s == 0 ? 1 : -1;
+    const int collar = s == 0 ? LClavicle : RClavicle;
+    const Quat round = (chest * about(kUp, -k * g.ahead)).unit(), girdle = (round * about(kBack, -k * g.up)).unit();
+    const Vec rest0 = Vec{.996 * k, .05, -.067}.unit(), rest1 = Vec{.362 * k, .041, -.931}.unit(), rest2 = Vec{.285 * k, -.437, -.853}.unit(), palm = Vec{-.99 * k, .058, -.13}.unit();
+    const Vec shoulder = top + turned(chest, who.collar[s]) + turned(girdle, rest0) * who.length[0];
+    const Vec hint = Vec{.5 * k, 1, -.35}.unit(); // back, out and down: an arm that plays never points that way, so the elbow has one place only
+    const auto straight = reach(shoulder, wrist, who.length[1], who.length[2], hint);
+    const auto [elbow, end] = reach(shoulder, wrist, who.length[1], who.length[2], turned(about(straight.second - shoulder, k * swing), hint));
+    const Vec u = (elbow - shoulder).unit(), f = (end - elbow).unit(), n0 = rest1.cross(rest2), n = u.cross(f);
+    Quat fore = (frame(f, n) * back_of(frame(rest2, n0))).unit();
+    // Half of the hand's turn about the forearm goes to the forearm, as in a real arm
+    const Vec v0 = turned(fore, palm), v = (v0 - f * v0.dot(f)).unit(), w0 = turned(held, palm), w = w0 - f * w0.dot(f);
+    if (w.length() > .15)
+        fore = (about(f, std::clamp(std::atan2(v.cross(w.unit()).dot(f), v.dot(w.unit())) * 180 / kPi, -150.0, 150.0) * .5) * fore).unit();
+    turn[collar] = girdle, turn[collar + 1] = (frame(u, n) * back_of(frame(rest1, n0))).unit(), turn[collar + 2] = fore, turn[collar + 3] = held;
+}
+
 // How high the stick is, s seconds after a hit, `gap` to the next one, which comes from `high`; the last came from `was`
 inline double stick_height(double s, double gap, double high, double was)
 {
@@ -237,29 +261,14 @@ inline void drum(Body& body, const Drums& d, const Sitting& who, double t, doubl
         top = top + turned(turn[Spine0 + i], bones.spine[i]);
     for (int s = 0; s < 2; ++s) {
         const double k = s == 0 ? 1 : -1;
-        const int collar = s == 0 ? LClavicle : RClavicle, hand = collar + 3;
+        const int hand = s == 0 ? LClavicle + 3 : RClavicle + 3;
         const Stroke3& o = S[s];
         const Vec flat = Vec{o.lie, 1, 0}.unit(), tip = o.on + kUp * (who.floor + .007 + o.up) + flat * o.back - kLeft * (k * o.inward);
         const double rise = std::clamp(o.on.z + who.floor + o.rise + o.lead * (.40 + .4 * std::min(o.lead, .35)) - tip.z, -.22, .22);
         const Vec fist = tip + flat * std::sqrt(kStick * kStick - rise * rise) + kUp * rise, along = (tip - fist).unit(), side = along.cross(kUp).unit();
         const Quat stick = (about(along, k * o.tilt) * axes(side * -1, along * -1, side.cross(along))).unit(), held = (stick * who.grip[s]).unit();
         const Vec wrist = fist + turned(stick, who.wrist[s]);
-        // The shoulder moves on the chest
-        const Quat round = (chest * about(kUp, -k * (3 - 7 * o.shoulder + 11 * o.down))).unit(), girdle = (round * about(kBack, -k * (3 + 15 * o.shoulder - 7 * o.down))).unit();
-        const Vec rest0 = Vec{.996 * k, .05, -.067}.unit(), rest1 = Vec{.362 * k, .041, -.931}.unit(), rest2 = Vec{.285 * k, -.437, -.853}.unit(), palm = Vec{-.99 * k, .058, -.13}.unit();
-        const Vec shoulder = top + turned(chest, who.collar[s]) + turned(girdle, rest0) * who.length[0];
-        const Vec hint = Vec{.5 * k, 1, -.35}.unit(); // back, out and down: an arm that plays never points that way, so the elbow has one place only
-        const auto straight = reach(shoulder, wrist, who.length[1], who.length[2], hint);
-        const Vec hang = turned(about(straight.second - shoulder, k * (o.swing + 12 * o.elbow - 6 * o.down)), hint);
-        const auto [elbow, end] = reach(shoulder, wrist, who.length[1], who.length[2], hang);
-        const Vec u = (elbow - shoulder).unit(), f = (end - elbow).unit(), n0 = rest1.cross(rest2), n = u.cross(f);
-        const Quat upper = (frame(u, n) * back_of(frame(rest1, n0))).unit();
-        Quat fore = (frame(f, n) * back_of(frame(rest2, n0))).unit();
-        // Half of the hand's turn about the forearm goes to the forearm, as in a real arm
-        const Vec v0 = turned(fore, palm), v = (v0 - f * v0.dot(f)).unit(), w0 = turned(held, palm), w = w0 - f * w0.dot(f);
-        if (w.length() > .15)
-            fore = (about(f, std::clamp(std::atan2(v.cross(w.unit()).dot(f), v.dot(w.unit())) * 180 / kPi, -150.0, 150.0) * .5) * fore).unit();
-        turn[collar] = girdle, turn[collar + 1] = upper, turn[collar + 2] = fore, turn[hand] = held;
+        arm_to(turn, s, chest, top, who, {3 + 15 * o.shoulder - 7 * o.down, 3 - 7 * o.shoulder + 11 * o.down}, wrist, held, o.swing + 12 * o.elbow - 6 * o.down);
         for (int b = hand + 1; b < hand + 20; ++b) // the fingers stay round the stick
             turn[b] = (held * back_of(was[hand]) * was[b]).unit();
     }
